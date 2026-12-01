@@ -15,7 +15,7 @@ simulation:
   create_checkpoints: true
   read_checkpoint_file: false
   filename: cln_model
-  optimize: false
+  optimize: auto
 betas: [1.67]
 model_file: SOME_PATH
 structure_file: SOME_PATH
