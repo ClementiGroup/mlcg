@@ -22,6 +22,7 @@ from collections import defaultdict
 
 from ..nn import GradientsOut, Dihedral, SumOut
 from ..nn.prior import _Prior
+from ..nn.flash_models.path import flash_path_for, registered_path
 from ..nn.utils import desparsify_prior_module
 from ..neighbor_list.neighbor_list import make_neighbor_list
 from ..data import AtomicData
@@ -70,6 +71,9 @@ for name, CLS in to_reduce.items():
         (StaticPrior, CLS),
         {"__init__": constructor, "name": CLS.name},
     )
+    # a specialised prior computes what its prior does: same flash path
+    if registered_path(CLS) is not None:
+        flash_path_for(glbls[f"Static{name}"])(registered_path(CLS))
 
 
 def condense_all_priors_for_simulation(

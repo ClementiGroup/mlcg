@@ -147,49 +147,53 @@ Accuracy and saving
 Advanced: a flash path for your own model
 -----------------------------------------
 
-The flash path of a module is runtime state of the module itself, given by
-the :class:`~mlcg.nn.SupportsFlash` mixin; there are no separate flash
-classes. mlcg keeps the flash implementation of a model in a companion
-mixin, ``<Model>FlashPath(SupportsFlash)`` in ``nn/flash_models/``, which
-the model lists first in its bases; the model's own file keeps only the
-standard code and the flash interface. A model with a flash path:
+The flash path of a class is a separate class, a
+:class:`~mlcg.nn.FlashPath`, which holds the fast code and the run-time
+state it needs (search buffers, tables). The standard class inherits
+nothing. :func:`~mlcg.nn.flash_path_for` registers the path for the class;
+:func:`~mlcg.nn.enable_flash_kernels` attaches an instance to every module
+of a registered class, as its child ``flash``, which is never saved. Three
+rules:
 
-1. inherits :class:`~mlcg.nn.SupportsFlash` (through its companion, or
-   directly) before ``torch.nn.Module``, or a class that does (e.g.
-   ``StandardSchNet``); the wrong order raises ``TypeError``;
-2. implements ``enable_kernels``: switch on what it supports, refuse
-   (with a warning) what it doesn't, then call
-   ``super().enable_kernels(enabled)``;
-3. implements ``flash_forward``, and ``forward`` calls it when the kernels
-   are on: in the companion if the model inherits its standard
-   ``forward``, otherwise as the first two lines of the model's own
-   ``forward``;
-4. implements ``prepare_inference`` if it has inference state (tables).
+1. **Register for the exact class whose mathematics the path
+   reproduces.** A subclass has no flash path until it is registered
+   itself, also when it changes nothing
+   (``flash_path_for(Subclass)(Path)``): it may compute another model than
+   its parent. It keeps the standard path, and ``enable_flash_kernels``
+   says so in a warning.
+2. **A path adds no parameter and no persistent buffer**, holds no
+   reference to its module (every method receives it), and removes what it
+   built from the weights in ``drop_inference``.
+3. **The standard class hands off explicitly**: a model at the top of its
+   ``forward`` (``if (flash := flash_of(self)) is not None: return
+   flash(self, data)``), a block when it is called with ``flash=``.
 
-A subclass that overrides ``forward`` must also override
-``flash_forward``: otherwise the inherited flash path would compute the
-parent's model, and ``enable_kernels`` refuses it.
-``StandardSchNet`` and ``RBFRegularizedSchNet``, with their companions in
-:mod:`mlcg.nn.flash_models.schnet`, are complete examples; the full rules
-are in :mod:`mlcg.nn.flash_models.mixin`.
+A path implements ``forward(module, ...)``; ``supports(module)`` to refuse
+the configurations it was not written for; and ``prepare`` if it has
+inference state (tables). A model's path prepares the paths of its blocks.
+The paths of ``StandardSchNet``, ``RBFRegularizedSchNet`` and ``CFConv`` in
+:mod:`mlcg.nn.flash_models.schnet` are complete examples, on the shared
+neighbour search of :class:`~mlcg.nn.flash_models.radius.RadiusGraphFlash`;
+the rules with a short example are in :mod:`mlcg.nn.flash_models.path`.
 
 **Using the SchNet blocks outside mlcg.** ``InteractionBlock`` and
-``CFConv`` take the flash path when called with ``flash=``: a destination
-CSR of a *symmetric* neighbour list (every edge also listed in reverse)
+``CFConv`` take the flash path when called with ``flash=``, once
+``enable_flash_kernels`` has attached it (they raise otherwise): a
+destination CSR of a *symmetric* neighbour list (every edge also listed in reverse)
 and the edge features in its row order:
 
 .. code:: python
 
    from mlcg.nn import csr_from_edge_index
-   from mlcg.nn.flash_models import SchNetFlashGraph
+   from mlcg.nn.flash_models import FlashGraph
 
    row_ptr, col, order = csr_from_edge_index(edge_index, num_nodes)
-   graph = SchNetFlashGraph(
+   graph = FlashGraph(
        row_ptr, col, features=(distances[order], rbf[order])
    )
    x = x + block(x, flash=graph)
 
-The other fields of :class:`~mlcg.nn.flash_models.SchNetFlashGraph` (``pos``,
+The other fields of :class:`~mlcg.nn.flash_models.FlashGraph` (``pos``,
 ``batch``, ``cell``, ``pbc``, ``cutoff``) are read only by a block with a
 table in use (its ``features`` are ``None``). :class:`~mlcg.nn.RadiusCSR`
 builds this graph from positions without host synchronization, as
@@ -202,8 +206,12 @@ API
 
 .. autofunction:: mlcg.nn.enable_flash_kernels
 
-.. autoclass:: mlcg.nn.SupportsFlash
-   :members: enable_kernels, prepare_inference, drop_inference
+.. autofunction:: mlcg.nn.flash_path_for
+
+.. autofunction:: mlcg.nn.flash_of
+
+.. autoclass:: mlcg.nn.FlashPath
+   :members: supports, prepare, handles, drop_inference
 
 .. autoclass:: mlcg.nn.RadiusCSR
 

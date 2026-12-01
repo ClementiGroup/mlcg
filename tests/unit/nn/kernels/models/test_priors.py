@@ -9,7 +9,7 @@ from mlcg.nn import GradientsOut
 
 from mlcg.mol_utils import MolDatabase, _ASE_prior_model
 from mlcg.neighbor_list.neighbor_list import atomic_data2neighbor_list
-from mlcg.nn.flash_models import enable_flash_kernels
+from mlcg.nn.flash_models import enable_flash_kernels, flash_of
 
 CUTOFF_UPPER = 4.0
 DEVICES = ["cpu"] + (["cuda"] if torch.cuda.is_available() else [])
@@ -108,9 +108,11 @@ def test_prior_forward_override_needs_flash_forward():
     fused op."""
     prior = _ASE_prior_model(sum_out=False)["model"][HarmonicBonds.name].model
     prior.__class__ = NewForwardBonds
-    with pytest.warns(UserWarning, match="without a flash_forward"):
-        prior.enable_kernels()
-    assert not prior._kernels
+    with pytest.warns(
+        UserWarning, match="has a flash path, this subclass none"
+    ):
+        enable_flash_kernels(prior)
+    assert flash_of(prior) is None
 
 
 @pytest.mark.parametrize("device", DEVICES)

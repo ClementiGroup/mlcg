@@ -1,70 +1,95 @@
 """
-Flash paths of the priors of :mod:`mlcg.nn.prior`, as companion mixins
-(:class:`~mlcg.nn.flash_models.SupportsFlash`) listed first in the bases of
-the standard classes, as in :mod:`mlcg.nn.flash_models.schnet`.
+Flash paths of the priors of :mod:`mlcg.nn.prior`
+(:class:`~mlcg.nn.flash_models.FlashPath`): one fused energy op per prior
+class that has one.
 """
 
 from ...data import AtomicData, get_num_graphs
-from .mixin import SupportsFlash
+from ..kernels.models.prior import (
+    flash_dihedral,
+    flash_harmonic_angles,
+    flash_harmonic_bonds,
+    flash_repulsion,
+)
+from ..prior import (
+    Dihedral,
+    GeneralAngles,
+    GeneralBonds,
+    HarmonicAngles,
+    HarmonicBonds,
+    Repulsion,
+)
+from .path import FlashPath, flash_path_for
 
 
-class PriorFlashPath(SupportsFlash):
-    """Flash path of :class:`~mlcg.nn.prior.base._Prior`: a prior class
-    with a fused energy op sets ``_kernel_op``; :meth:`enable_kernels` then
-    computes its energy with that op from the parameters of
+class PriorFlash(FlashPath):
+    """Flash path of a prior: its energy from the fused op ``op``, with the
+    arguments its family builds in :meth:`arguments` from the parameters of
     ``data2parameters`` (per-type tables or the per-interaction buffers of
-    a specialised prior). The ops have no periodic cell shifts, so
-    periodic data runs the standard path. Each prior family's companion
-    maps its parameters to the op's arguments in ``flash_forward``."""
+    a specialised prior). The ops have no periodic cell shifts, so periodic
+    data runs the standard path."""
 
-    _kernel_op = None
+    op = None
 
-    def enable_kernels(self, enabled: bool = True):
-        super().enable_kernels(enabled and self._kernel_op is not None)
+    def handles(self, data: AtomicData) -> bool:
+        return data.get("pbc") is None or data.get("cell") is None
 
-    def _uses_kernels(self, data: AtomicData) -> bool:
-        return self._kernels and (
-            data.get("pbc") is None or data.get("cell") is None
-        )
+    def arguments(self, prior, data: AtomicData) -> dict:
+        raise NotImplementedError
 
-    def _kernel_forward(self, data: AtomicData, **params) -> AtomicData:
-        neighbor_list = data.neighbor_list[self.name]
-        energy = self._kernel_op(
+    def forward(self, prior, data: AtomicData) -> AtomicData:
+        neighbor_list = data.neighbor_list[prior.name]
+        energy = self.op(
             data.pos,
             data.atom_types,
             neighbor_list["index_mapping"],
             neighbor_list["mapping_batch"],
             num_graphs=get_num_graphs(data),
-            **params,
+            **self.arguments(prior, data),
         )
-        data.out.setdefault(self.name, {})["energy"] = energy
+        data.out.setdefault(prior.name, {})["energy"] = energy
         return data
 
 
-class HarmonicFlashPath(PriorFlashPath):
-    """Flash path of :class:`~mlcg.nn.prior.harmonic.Harmonic`."""
+class HarmonicFlash(PriorFlash):
+    """Flash path of the :class:`~mlcg.nn.prior.harmonic.Harmonic` priors."""
 
-    def flash_forward(self, data: AtomicData) -> AtomicData:
-        params = self.data2parameters(data)
-        return self._kernel_forward(data, k=params["k"], x_0=params["x0"])
-
-
-class FourierSeriesFlashPath(PriorFlashPath):
-    """Flash path of :class:`~mlcg.nn.prior.fourier_series.FourierSeries`."""
-
-    def flash_forward(self, data: AtomicData) -> AtomicData:
-        params = self.data2parameters(data)
-        return self._kernel_forward(
-            data,
-            k1=params["k1s"],
-            k2=params["k2s"],
-            v_0=params["v_0"],
-            deg=self.n_degs,
-        )
+    def arguments(self, prior, data: AtomicData) -> dict:
+        params = prior.data2parameters(data)
+        return {"k": params["k"], "x_0": params["x0"]}
 
 
-class RepulsionFlashPath(PriorFlashPath):
+@flash_path_for(HarmonicBonds, GeneralBonds)
+class HarmonicBondsFlash(HarmonicFlash):
+    op = staticmethod(flash_harmonic_bonds)
+
+
+@flash_path_for(HarmonicAngles, GeneralAngles)
+class HarmonicAnglesFlash(HarmonicFlash):
+    op = staticmethod(flash_harmonic_angles)
+
+
+@flash_path_for(Dihedral)
+class DihedralFlash(PriorFlash):
+    """Flash path of :class:`~mlcg.nn.prior.fourier_series.Dihedral`."""
+
+    op = staticmethod(flash_dihedral)
+
+    def arguments(self, prior, data: AtomicData) -> dict:
+        params = prior.data2parameters(data)
+        return {
+            "k1": params["k1s"],
+            "k2": params["k2s"],
+            "v_0": params["v_0"],
+            "deg": prior.n_degs,
+        }
+
+
+@flash_path_for(Repulsion)
+class RepulsionFlash(PriorFlash):
     """Flash path of :class:`~mlcg.nn.prior.repulsion.Repulsion`."""
 
-    def flash_forward(self, data: AtomicData) -> AtomicData:
-        return self._kernel_forward(data, sigma=self.sigma)
+    op = staticmethod(flash_repulsion)
+
+    def arguments(self, prior, data: AtomicData) -> dict:
+        return {"sigma": prior.sigma}

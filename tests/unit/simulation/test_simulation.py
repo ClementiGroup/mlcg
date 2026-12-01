@@ -26,6 +26,7 @@ from mlcg.nn.schnet import StandardSchNet
 from mlcg.nn.radial_basis import ExpNormalBasis
 from mlcg.nn.cutoff import CosineCutoff
 from mlcg.nn import GradientsOut, SumOut
+from mlcg.nn.flash_models import enable_flash_kernels
 
 torch_pi = torch.tensor(np.pi)
 
@@ -662,5 +663,5 @@ def flash_cgschnet_model():
     test_flash_schnet = StandardSchNet(
         standard_basis, standard_cutoff, [128, 128]
     )
-    test_flash_schnet.enable_kernels()
+    enable_flash_kernels(test_flash_schnet)
     return GradientsOut(test_flash_schnet, targets=[FORCE_KEY])

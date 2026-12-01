@@ -3,8 +3,7 @@ import torch
 from typing import Final, Optional, Dict
 
 from .base import _Prior
-from ..flash_models.prior import RepulsionFlashPath
-from ..kernels.models.prior import flash_repulsion
+from ..flash_models.path import flash_of
 from ...data import AtomicData, get_num_graphs
 from ...utils import sum_per_graph
 from ...geometry.topology import Topology
@@ -13,7 +12,7 @@ from ...geometry.internal_coordinates import (
 )
 
 
-class Repulsion(RepulsionFlashPath, _Prior):
+class Repulsion(_Prior):
     r"""1-D power law repulsion prior for feature :math:`x` of the form:
 
     .. math::
@@ -45,7 +44,6 @@ class Repulsion(RepulsionFlashPath, _Prior):
 
     name: Final[str] = "repulsion"
     _neighbor_list_name = "fully connected"
-    _kernel_op = staticmethod(flash_repulsion)
 
     def __init__(self, statistics: Dict) -> None:
         super(Repulsion, self).__init__()
@@ -109,8 +107,9 @@ class Repulsion(RepulsionFlashPath, _Prior):
             example/structure
         """
 
-        if self._uses_kernels(data):
-            return self.flash_forward(data)
+        flash = flash_of(self)
+        if flash is not None and flash.handles(data):
+            return flash(self, data)
         mapping = data.neighbor_list[self.name]["index_mapping"]
         mapping_batch = data.neighbor_list[self.name]["mapping_batch"]
         interaction_types = tuple(
@@ -244,8 +243,6 @@ class Repulsion(RepulsionFlashPath, _Prior):
 
 
 class CutoffRepulsion(Repulsion):
-    _kernel_op = None
-
     def __init__(
         self, statistics: Dict, cutoff: float, name: str = "repulsion"
     ) -> None:

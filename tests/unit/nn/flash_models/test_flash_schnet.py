@@ -7,7 +7,11 @@ from mlcg.nn.schnet import StandardSchNet
 from mlcg.nn.radial_basis import ExpNormalBasis
 from mlcg.nn.gradients import GradientsOut, SumOut
 from mlcg.nn.prior import HarmonicBonds
-from mlcg.nn.flash_models import enable_flash_kernels
+from mlcg.nn.flash_models import (
+    enable_flash_kernels,
+    flash_of,
+    prepare_flash_paths,
+)
 from mlcg.nn.cutoff import IdentityCutoff
 from mlcg.geometry import Topology
 from mlcg.data.atomic_data import AtomicData
@@ -41,7 +45,7 @@ def test_prediction(collated_data, out_keys, expected_shapes):
     test_flash_schnet = StandardSchNet(
         standard_basis, standard_cutoff, [128, 128]
     )
-    test_flash_schnet.enable_kernels()
+    enable_flash_kernels(test_flash_schnet)
     model = GradientsOut(test_flash_schnet, targets=FORCE_KEY).float()
     collated_data = model(collated_data)
     assert len(collated_data.out) != 0
@@ -67,7 +71,7 @@ def test_flash_vs_normal(collated_data, out_keys):
     test_flash_schnet = StandardSchNet(
         standard_basis, standard_cutoff, [128, 128]
     )
-    test_flash_schnet.enable_kernels()
+    enable_flash_kernels(test_flash_schnet)
     flash_model = GradientsOut(test_flash_schnet, targets=FORCE_KEY).float()
     test_schnet = StandardSchNet(standard_basis, standard_cutoff, [128, 128])
     # make them have the same parameters
@@ -94,7 +98,7 @@ def test_flash_force_training_gradients():
     for model in models[1:]:
         model.load_state_dict(models[0].state_dict())
     models[0].double()
-    models[2].enable_kernels()
+    enable_flash_kernels(models[2])
 
     def grads(schnet):
         model = GradientsOut(schnet.cuda(), targets=FORCE_KEY)
@@ -128,8 +132,10 @@ def test_flash_reaches_nested_modules():
         )
     )
     enable_flash_kernels(model)
-    assert schnet._kernels and bonds._kernels
-    assert all(block.conv._kernels for block in schnet.interaction_blocks)
+    assert flash_of(schnet) is not None and flash_of(bonds) is not None
+    assert all(
+        flash_of(block.conv) is not None for block in schnet.interaction_blocks
+    )
 
 
 def _excluded_data(excluded_order):
@@ -190,7 +196,7 @@ def test_flash_excluded_order_mismatch_raises(model_order, data_order):
     _, flash = _excluded_models(model_order)
     data = _excluded_data(data_order)
     with pytest.raises(ValueError):
-        flash.model.prepare_inference(data)
+        prepare_flash_paths(flash.model, data)
     if (model_order > 1) != (data_order > 1):
         with pytest.raises(ValueError):
             flash(data)
@@ -204,21 +210,21 @@ def test_stored_exclusions():
     data = _excluded_data(2)
     model = flash.model
     pairs = data.excluded_pairs["index_mapping"]
-    args = model._radius_graph(data)[:2]
-    model.prepare_inference(data)
-    assert model.neighbors.exclusions is not None
-    row_ptr, col, valid, _, _ = model._radius_graph(data)
+    args = flash_of(model).radius_graph(model, data)[:2]
+    prepare_flash_paths(model, data)
+    assert flash_of(model).neighbors.exclusions is not None
+    row_ptr, col, valid, _, _ = flash_of(model).radius_graph(model, data)
     assert torch.equal(row_ptr, args[0]) and valid.item() == 1.0
     assert torch.equal(col[: int(row_ptr[-1])], args[1][: int(row_ptr[-1])])
     data.excluded_pairs["index_mapping"] = pairs + 1
-    assert model._radius_graph(data)[2].isnan()
+    assert flash_of(model).radius_graph(model, data)[2].isnan()
     data.excluded_pairs["index_mapping"] = pairs[:, 1:]
-    assert model._radius_graph(data)[2].item() == 1.0
+    assert flash_of(model).radius_graph(model, data)[2].item() == 1.0
     flash.train()
-    assert model.neighbors.exclusions is None
+    assert flash_of(model).neighbors.exclusions is None
     _, flash = _excluded_models(1)
-    flash.model.prepare_inference(AtomicData())
-    assert flash.model.neighbors.exclusions is None
+    prepare_flash_paths(flash.model, AtomicData())
+    assert flash_of(flash.model).neighbors.exclusions is None
 
 
 def test_flash_without_triton():

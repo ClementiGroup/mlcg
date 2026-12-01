@@ -10,7 +10,7 @@ from mlcg.simulation.langevin import (
     OverdampedSimulation,
 )
 from mlcg.simulation.parallel_tempering import PTSimulation
-from mlcg.nn.flash_models import GraphedModel
+from mlcg.nn.flash_models import GraphedModel, flash_of
 from mlcg.data.atomic_data import AtomicData
 from mlcg.data._keys import FORCE_KEY
 from mlcg.nn import (
@@ -515,8 +515,8 @@ def test_optimize_auto_on_cpu(get_initial_data, tmp_path, monkeypatch):
     sim, auto = potential_and_forces("auto", "auto")
     assert sim._graphed_model is None
     schnets = [m for m in sim.model.modules() if isinstance(m, StandardSchNet)]
-    assert schnets[0]._kernels
-    assert schnets[0].interaction_blocks[0].conv.table is None
+    assert flash_of(schnets[0]) is not None
+    assert flash_of(schnets[0].interaction_blocks[0].conv).table is None
     log = open(sim._log_file).read()
     assert f"mlcg {mlcg.__version__}, torch {torch.__version__}, cpu" in log
     assert "optimize='auto': torch.compile" in log

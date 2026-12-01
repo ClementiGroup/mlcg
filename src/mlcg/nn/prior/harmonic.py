@@ -7,8 +7,7 @@ from typing import Final, Dict, Optional
 
 
 from .base import _Prior
-from ..flash_models.prior import HarmonicFlashPath
-from ..kernels.models.prior import flash_harmonic_angles, flash_harmonic_bonds
+from ..flash_models.path import flash_of
 from ...data import AtomicData, get_num_graphs
 from ...geometry.topology import Topology
 from ...geometry.internal_coordinates import (
@@ -21,7 +20,7 @@ from ...geometry.internal_coordinates import (
 torch_pi = torch.tensor(pi)
 
 
-class Harmonic(HarmonicFlashPath, _Prior):
+class Harmonic(_Prior):
     r"""1-D Harmonic prior interaction for feature :math:`x` of the form:
 
     .. math::
@@ -109,8 +108,9 @@ class Harmonic(HarmonicFlashPath, _Prior):
             populated with the predicted energies for each
             example/structure
         """
-        if self._uses_kernels(data):
-            return self.flash_forward(data)
+        flash = flash_of(self)
+        if flash is not None and flash.handles(data):
+            return flash(self, data)
         mapping_batch = data.neighbor_list[self.name]["mapping_batch"]
         params = self.data2parameters(data)
         features = self.data2features(data).flatten()
@@ -209,7 +209,6 @@ class HarmonicBonds(Harmonic):
 
     name: Final[str] = "bonds"
     _order = 2
-    _kernel_op = staticmethod(flash_harmonic_bonds)
 
     def __init__(self, statistics) -> None:
         super(HarmonicBonds, self).__init__(
@@ -265,7 +264,6 @@ class HarmonicAngles(Harmonic):
 
     name: Final[str] = "angles"
     _order = 3
-    _kernel_op = staticmethod(flash_harmonic_angles)
 
     def __init__(self, statistics: Dict) -> None:
         super(HarmonicAngles, self).__init__(
@@ -562,7 +560,6 @@ class GeneralBonds(Harmonic):
 
     name: Final[str] = "bonds"
     _order = 2
-    _kernel_op = staticmethod(flash_harmonic_bonds)
 
     def __init__(self, statistics, name) -> None:
         super(GeneralBonds, self).__init__(
@@ -604,7 +601,6 @@ class GeneralAngles(Harmonic):
 
     name: Final[str] = "angles"
     _order = 3
-    _kernel_op = staticmethod(flash_harmonic_angles)
 
     def __init__(self, statistics, name) -> None:
         super(GeneralAngles, self).__init__(

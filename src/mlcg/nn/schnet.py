@@ -18,12 +18,7 @@ from .attention import (
 )
 
 from .radial_basis import RegularizedBasis
-from .flash_models.schnet import (
-    CFConvFlashPath,
-    SchNetFlashGraph,
-    RBFRegularizedSchNetFlashPath,
-    StandardSchNetFlashPath,
-)
+from .flash_models.path import FlashGraph, attached_flash, flash_of
 
 
 class SchNet(torch.nn.Module):
@@ -252,7 +247,7 @@ class InteractionBlock(torch.nn.Module):
         edge_weight: Optional[torch.Tensor] = None,
         edge_attr: Optional[torch.Tensor] = None,
         *args,
-        flash: Optional[SchNetFlashGraph] = None,
+        flash: Optional[FlashGraph] = None,
     ) -> torch.Tensor:
         r"""Forward pass through the interaction block.
 
@@ -270,7 +265,7 @@ class InteractionBlock(torch.nn.Module):
             (total_num_edges, num_rbf)
         flash:
             Flash path only (keyword), in place of the edge arguments: the
-            graph, a :class:`~mlcg.nn.flash_models.SchNetFlashGraph`.
+            graph, a :class:`~mlcg.nn.flash_models.FlashGraph`.
 
         Returns
         -------
@@ -286,21 +281,12 @@ class InteractionBlock(torch.nn.Module):
         x = self.lin(x)
         return x
 
-    def has_flash_path(self) -> bool:
-        """Whether this block takes ``flash=``: its ``forward`` is this
-        class's and its convolution has a flash path."""
-        return (
-            type(self).forward is InteractionBlock.forward
-            and isinstance(self.conv, CFConv)
-            and self.conv.has_flash_path()
-        )
 
-
-class CFConv(CFConvFlashPath, MessagePassing):
+class CFConv(MessagePassing):
     r"""Continuous filter convolutions for `SchNet`.
 
     Flash path, when called with ``flash=``:
-    :class:`~mlcg.nn.flash_models.schnet.CFConvFlashPath`.
+    :class:`~mlcg.nn.flash_models.schnet.CFConvFlash`.
 
     Parameters
     ----------
@@ -353,7 +339,7 @@ class CFConv(CFConvFlashPath, MessagePassing):
         edge_index: Optional[torch.Tensor] = None,
         edge_weight: Optional[torch.Tensor] = None,
         edge_attr: Optional[torch.Tensor] = None,
-        flash: Optional[SchNetFlashGraph] = None,
+        flash: Optional[FlashGraph] = None,
     ) -> torch.Tensor:
         r"""Forward pass through the continuous filter convolution.
 
@@ -371,7 +357,7 @@ class CFConv(CFConvFlashPath, MessagePassing):
             (total_num_edges, num_rbf)
         flash:
             Flash path only (keyword), in place of the edge arguments: the
-            graph, a :class:`~mlcg.nn.flash_models.SchNetFlashGraph`.
+            graph, a :class:`~mlcg.nn.flash_models.FlashGraph`.
 
         Returns
         -------
@@ -380,7 +366,7 @@ class CFConv(CFConvFlashPath, MessagePassing):
             hidden_channels)
         """
         if flash is not None:
-            return self.flash_forward(x, *flash)
+            return attached_flash(self)(self, x, flash)
         C = self.cutoff(edge_weight)
         W = self.filter_network(edge_attr) * C.view(-1, 1)
 
@@ -411,23 +397,13 @@ class CFConv(CFConvFlashPath, MessagePassing):
         """
         return x_j * W
 
-    def has_flash_path(self) -> bool:
-        """Whether :meth:`flash_forward` computes what ``forward`` does: no
-        ``forward`` override without its own ``flash_forward``, ``message``
-        is this class's and ``aggr="add"``."""
-        return (
-            self._flash_forward_is_current()
-            and type(self).message is CFConv.message
-            and self.aggr == "add"
-        )
 
-
-class StandardSchNet(StandardSchNetFlashPath, SchNet):
+class StandardSchNet(SchNet):
     """Small wrapper class for :ref:`mlcg.nn.SchNet` to simplify the definition of the
     SchNet model through an input file. The upper distance cutoff attribute
     in is set by default to match the upper cutoff value in the cutoff function.
 
-    Flash path: :class:`~mlcg.nn.flash_models.schnet.StandardSchNetFlashPath`.
+    Flash path: :class:`~mlcg.nn.flash_models.schnet.StandardSchNetFlash`.
 
     Parameters
     ----------
@@ -537,6 +513,11 @@ class StandardSchNet(StandardSchNetFlashPath, SchNet):
             nls_distance_method=nls_distance_method,
             excluded_order=excluded_order,
         )
+
+    def forward(self, data: AtomicData) -> AtomicData:
+        if (flash := flash_of(self)) is not None:
+            return flash(self, data)
+        return super().forward(data)
 
 
 # TODO check if this classes are still needed.
@@ -745,7 +726,7 @@ class AttentiveSchNet(SchNet):
         )
 
 
-class RBFRegularizedSchNet(RBFRegularizedSchNetFlashPath, StandardSchNet):
+class RBFRegularizedSchNet(StandardSchNet):
     __doc = StandardSchNet.__doc__
     __params_onwards = __doc[__doc.index("Parameters") :]
     __doc__ = (
@@ -753,7 +734,7 @@ class RBFRegularizedSchNet(RBFRegularizedSchNetFlashPath, StandardSchNet):
     This is a StandardSchNet model where the RBF components are weighted via Hadamard product with couple-specific
     vectors. Each tuple of bead types has its own vector.
     The models also adds the key radial_filters to the output dictionary, containing the regularization parameters.
-    Flash path: :class:`~mlcg.nn.flash_models.schnet.RBFRegularizedSchNetFlashPath`.
+    Flash path: :class:`~mlcg.nn.flash_models.schnet.RBFRegularizedSchNetFlash`.
 
     """
         + __params_onwards
@@ -804,8 +785,8 @@ class RBFRegularizedSchNet(RBFRegularizedSchNetFlashPath, StandardSchNet):
 
     def forward(self, data: AtomicData) -> AtomicData:
         r"""Forward pass through the SchNet architecture with independent regularizations."""
-        if self._kernels:
-            return self.flash_forward(data)
+        if (flash := flash_of(self)) is not None:
+            return flash(self, data)
         x = self.embedding_layer(data.atom_types)
 
         neighbor_list = data.neighbor_list.get(self.name)

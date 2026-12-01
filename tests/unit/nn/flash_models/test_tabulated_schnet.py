@@ -1,5 +1,6 @@
 import copy
 import io
+import pickle
 
 import pytest
 import torch
@@ -10,10 +11,13 @@ from mlcg.data._keys import ENERGY_KEY, FORCE_KEY
 from mlcg.neighbor_list.neighbor_list import atomic_data2neighbor_list
 from mlcg.nn.cutoff import CosineCutoff, IdentityCutoff, ShiftedCosineCutoff
 from mlcg.nn.flash_models import (
-    SupportsFlash,
+    FlashPath,
     enable_flash_kernels,
+    flash_path_for,
     prepare_for_inference,
 )
+from mlcg.nn.flash_models import flash_of as path_of
+from mlcg.nn.flash_models.schnet import StandardSchNetFlash
 from mlcg.nn.gradients import GradientsOut
 from mlcg.nn.kernels import RadiusCSR
 from mlcg.nn.kernels.pbc import periodic_cells
@@ -88,20 +92,20 @@ def build_schnet(basis, cutoff, activation, num_interactions=2):
 
 def flash_of(standard):
     """A copy of ``standard`` with its flash kernels on."""
-    flash = copy.deepcopy(standard)
-    flash.enable_kernels()
-    return flash
+    return enable_flash_kernels(copy.deepcopy(standard))
 
 
 def build_tables(flash, **kwargs):
     """Filter tables of every block of ``flash``; raises if one fails."""
     for block in flash.interaction_blocks:
-        block.conv.build_table(flash.rbf_layer, **kwargs)
+        path_of(block.conv).build_table(block.conv, flash.rbf_layer, **kwargs)
     return flash
 
 
 def tabulated(schnet):
-    return all(b.conv.table is not None for b in schnet.interaction_blocks)
+    return all(
+        path_of(b.conv).table is not None for b in schnet.interaction_blocks
+    )
 
 
 def tabulate(standard, tolerance=1e-4):
@@ -180,9 +184,10 @@ def test_enable_flash_kernels_is_trainable_and_idempotent():
         build_schnet("exp_normal", "cosine", "tanh"), targets=FORCE_KEY
     ).cuda()
     flash = enable_flash_kernels(copy.deepcopy(standard))
-    assert flash.model._kernels and not tabulated(flash.model)
+    assert path_of(flash.model) is not None and not tabulated(flash.model)
     assert flash.training == standard.training
-    assert enable_flash_kernels(flash) is flash and flash.model._kernels
+    assert enable_flash_kernels(flash) is flash
+    assert path_of(flash.model) is not None
 
 
 def test_eval_without_tables_is_the_filter_path():
@@ -205,10 +210,12 @@ def test_eval_without_tables_is_the_filter_path():
 
 def test_train_and_load_state_dict_drop_tables():
     flash = tabulate(build_schnet("exp_normal", "cosine", "tanh").cuda())
-    assert all(b.conv.table is not None for b in flash.interaction_blocks)
+    assert all(
+        path_of(b.conv).table is not None for b in flash.interaction_blocks
+    )
     flash.train()
     assert not tabulated(flash)
-    assert all(b.conv.table is None for b in flash.interaction_blocks)
+    assert all(path_of(b.conv).table is None for b in flash.interaction_blocks)
     build_tables(flash).eval()
     flash.load_state_dict(flash.state_dict())
     assert not tabulated(flash)
@@ -499,24 +506,27 @@ def test_checked_mode_runs_without_graph_and_regrows():
     data = random_batch().to("cuda")
     data.out = {}
     all_pairs = prepare_for_inference(network, data.clone())
-    network.model.neighbors = RadiusCSR(CUTOFF, all_pairs_budget=0)
+    enable_flash_kernels(network.model)
+    path_of(network.model).neighbors = RadiusCSR(CUTOFF, all_pairs_budget=0)
     with pytest.warns(UserWarning, match="CUDA graph capture failed"):
         fast, _ = optimize_for_inference(
             network, data.clone(), {"compile": False}
         )
     assert not isinstance(fast, GraphedModel)
-    capacity = fast.model.neighbors.capacity
+    capacity = path_of(fast.model).neighbors.capacity
     for scale in COMPRESSIONS:
         step = data.clone()
         step.pos = data.pos * scale
         forces = fast(step.clone()).out[network.name][FORCE_KEY]
         reference = all_pairs(step.clone()).out[network.name][FORCE_KEY]
         torch.testing.assert_close(forces, reference)
-    assert fast.model.neighbors.capacity > capacity
+    assert path_of(fast.model).neighbors.capacity > capacity
 
 
 def knots_of(flash):
-    return [block.conv.table.shape[0] for block in flash.interaction_blocks]
+    return [
+        path_of(block.conv).table.shape[0] for block in flash.interaction_blocks
+    ]
 
 
 def test_adaptive_grid_uses_fewest_power_of_two_knots():
@@ -626,7 +636,7 @@ def test_cutoff_breakpoints_get_knots(basis, cutoff):
     standard = build_schnet(basis, cutoff, "tanh").cuda()
     flash = build_tables(flash_of(standard))
     for block in flash.interaction_blocks:
-        knots = block.conv.table.shape[0] - 1
+        knots = path_of(block.conv).table.shape[0] - 1
         breakpoint = block.conv.cutoff.breakpoints()[0]
         offset = breakpoint / CUTOFF * knots
         assert abs(offset - round(offset)) <= 1e-3
@@ -646,10 +656,10 @@ def test_saved_model_is_the_standard_model():
     torch.save(fast, buffer)
     buffer.seek(0)
     loaded = torch.load(buffer, weights_only=False)
+    assert any(isinstance(module, FlashPath) for module in fast.modules())
     for module in loaded.modules():
-        state = (vars(module), module._buffers, module._modules)
-        for name in getattr(module, "_runtime_attributes", ()):
-            assert not any(name in s for s in state)
+        assert not isinstance(module, FlashPath)
+        assert path_of(module) is None
     torch.testing.assert_close(loaded.state_dict(), model.state_dict())
     torch.testing.assert_close(  # float32 tolerances: atomic-add scatter
         energy_forces(loaded.model, random_batch(), torch.float32),
@@ -675,7 +685,7 @@ def test_standard_schnet_needs_flash_blocks():
     blocks = standard.interaction_blocks
     blocks[1] = HalvedBlock(blocks[1])
     with pytest.warns(UserWarning, match="blocks are not all InteractionBlock"):
-        assert not flash_of(standard)._kernels
+        assert path_of(flash_of(standard)) is None
 
 
 class NewForward(StandardSchNet):
@@ -684,8 +694,13 @@ class NewForward(StandardSchNet):
 
 
 class NewForwardAndFlash(NewForward):
-    def flash_forward(self, data):
-        return super().flash_forward(data)
+    pass
+
+
+@flash_path_for(NewForwardAndFlash)
+class NewForwardAndFlashPath(StandardSchNetFlash):
+    def forward(self, model, data):
+        return super().forward(model, data)
 
 
 def test_forward_override_needs_flash_forward():
@@ -693,44 +708,84 @@ def test_forward_override_needs_flash_forward():
     path of its parent's model."""
     standard = build_schnet("exp_normal", "cosine", "tanh")
     standard.__class__ = NewForward
-    with pytest.warns(UserWarning, match="without a flash_forward"):
-        assert not flash_of(standard)._kernels
+    with pytest.warns(
+        UserWarning, match="has a flash path, this subclass none"
+    ):
+        assert path_of(flash_of(standard)) is None
     standard.__class__ = NewForwardAndFlash
-    assert flash_of(standard)._kernels
+    assert path_of(flash_of(standard)) is not None
 
 
-class Companion(SupportsFlash):
-    def flash_forward(self, x):
-        return x
+class NewCutoff(StandardSchNet):
+    def is_nl_compatible(self, nl):
+        return False
 
 
-class WithCompanion(Companion, torch.nn.Module):
+def test_subclass_needs_its_own_declaration():
+    """A subclass may change the model without overriding forward, so it
+    doesn't inherit the declaration of its parent's flash path."""
+    standard = build_schnet("exp_normal", "cosine", "tanh")
+    standard.__class__ = NewCutoff
+    with pytest.warns(
+        UserWarning, match="has a flash path, this subclass none"
+    ):
+        assert path_of(flash_of(standard)) is None
+
+
+class Doubles(torch.nn.Module):
     def forward(self, x):
-        return x
-
-
-class OverridesWithCompanion(WithCompanion):
-    def forward(self, x):
+        if (flash := path_of(self)) is not None:
+            return flash(self, x)
         return 2 * x
 
 
-def test_companion_flash_forward_passes_the_guard():
-    """A flash_forward from a direct base of the class defining forward is
-    that class's own; a subclass changing forward is still refused."""
-    module = WithCompanion()
-    module.enable_kernels()
-    assert module._kernels
-    module = OverridesWithCompanion()
-    with pytest.warns(UserWarning, match="without a flash_forward"):
-        module.enable_kernels()
-    assert not module._kernels
+class AlsoDoubles(Doubles):
+    pass
 
 
-def test_supports_flash_must_precede_module():
-    with pytest.raises(TypeError, match="before torch.nn.Module"):
+@flash_path_for(Doubles, AlsoDoubles)
+class DoublesFlash(FlashPath):
+    def forward(self, module, x):
+        return x + x
 
-        class Wrong(torch.nn.Module, SupportsFlash):
-            pass
+
+def test_one_path_serves_two_classes():
+    """A path class registered for two classes serves both; a second
+    registration of a class raises."""
+    x = torch.ones(3)
+    for module in (Doubles(), AlsoDoubles()):
+        enable_flash_kernels(module)
+        assert isinstance(path_of(module), DoublesFlash)
+        torch.testing.assert_close(module(x), 2 * x)
+    with pytest.raises(ValueError, match="already has the flash path"):
+        flash_path_for(Doubles)(DoublesFlash)
+
+
+class WithTable(torch.nn.Module):
+    pass
+
+
+@flash_path_for(WithTable)
+class TablePath(FlashPath):
+    def __init__(self, module):
+        super().__init__(module)
+        self.register_buffer("table", torch.ones(1), persistent=False)
+
+    def drop_inference(self):
+        self.table = None
+
+
+def test_attached_path_keeps_and_drops_its_table():
+    """A deep copy keeps the path and its table, pickling drops the path,
+    train() and load_state_dict drop the table and keep the path."""
+    module = enable_flash_kernels(WithTable())
+    assert path_of(copy.deepcopy(module)).table is not None
+    assert path_of(pickle.loads(pickle.dumps(module))) is None
+    loaded = copy.deepcopy(module)
+    loaded.load_state_dict(WithTable().state_dict())
+    assert path_of(loaded) is not None and path_of(loaded).table is None
+    module.train()
+    assert path_of(module) is not None and path_of(module).table is None
 
 
 def rbf_regularized_schnet():
@@ -775,8 +830,8 @@ def test_rbf_regularized_flash_matches_float64(deterministic):
     standard = rbf_regularized_schnet()
     data = random_batch()
     fast = prepare_for_inference(standard, copy.deepcopy(data).to("cuda"))
-    assert fast.model._kernels
-    assert not fast.model.interaction_blocks[0].conv.tabulated
+    assert path_of(fast.model) is not None
+    assert not path_of(fast.model.interaction_blocks[0].conv).tabulated
     flash = enable_flash_kernels(copy.deepcopy(standard))
 
     def gradients(model, dtype):

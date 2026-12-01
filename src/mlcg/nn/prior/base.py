@@ -1,6 +1,5 @@
 import torch
 from ...data import AtomicData
-from ..flash_models.prior import PriorFlashPath
 
 
 def compute_cell_shifts(
@@ -60,7 +59,7 @@ def compute_cell_shifts(
     return cell_shifts
 
 
-class _Prior(PriorFlashPath, torch.nn.Module):
+class _Prior(torch.nn.Module):
     r"""Abstract prior class
 
     Priors are torch.nn.Module objects that should represent an energy term that has
@@ -74,7 +73,7 @@ class _Prior(PriorFlashPath, torch.nn.Module):
     be stored in `torch.nn.parameter.Buffer` objects to avoid any backwards passes
     over this parameters.
 
-    Flash path: :class:`~mlcg.nn.flash_models.prior.PriorFlashPath`.
+    Flash paths: :mod:`mlcg.nn.flash_models.prior`.
     """
 
     def __init__(self) -> None:

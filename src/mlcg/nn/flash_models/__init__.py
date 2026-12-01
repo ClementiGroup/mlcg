@@ -1,5 +1,13 @@
-from .mixin import SupportsFlash, enable_flash_kernels
-from .schnet import SchNetFlashGraph
+from .path import (
+    FlashGraph,
+    FlashPath,
+    attached_flash,
+    enable_flash_kernels,
+    flash_of,
+    flash_path_for,
+    prepare_flash_paths,
+    registered_path,
+)
 from .inference import (
     GraphedModel,
     capture_cuda_graph,
@@ -9,9 +17,14 @@ from .inference import (
 )
 
 __all__ = [
-    "SupportsFlash",
+    "FlashGraph",
+    "FlashPath",
+    "attached_flash",
     "enable_flash_kernels",
-    "SchNetFlashGraph",
+    "flash_of",
+    "flash_path_for",
+    "prepare_flash_paths",
+    "registered_path",
     "GraphedModel",
     "capture_cuda_graph",
     "describe_optimization",

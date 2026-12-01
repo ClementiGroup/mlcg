@@ -3,6 +3,7 @@ import torch
 from torch.autograd import grad
 
 from mlcg.nn import MLP, CosineCutoff, GaussianBasis
+from mlcg.nn.flash_models import FlashGraph, enable_flash_kernels
 from mlcg.nn.kernels import csr_from_edge_index
 from mlcg.nn.schnet import CFConv as StandardCFConv
 from mlcg.neighbor_list.neighbor_list import atomic_data2neighbor_list
@@ -91,7 +92,7 @@ def zero_grad(model: torch.nn.Module):
 def flash_graph(edge_index, distances, edge_attr, num_nodes):
     """The flash path's graph: CSR of the edge list, features in row order."""
     row_ptr, col, order = csr_from_edge_index(edge_index, num_nodes)
-    return row_ptr, col, (distances[order], edge_attr[order])
+    return FlashGraph(row_ptr, col, (distances[order], edge_attr[order]))
 
 
 def create_models(device):
@@ -120,7 +121,7 @@ def create_models(device):
         num_filters=FEATURES,
         aggr="add",
     ).to(device)
-    flash_cfconv.enable_kernels()
+    enable_flash_kernels(flash_cfconv)
 
     flash_cfconv.load_state_dict(standard_cfconv.state_dict())
 

@@ -1,8 +1,8 @@
 """
 One entry point for fast inference (MD) with an mlcg model:
 :func:`optimize_for_inference`, built from :func:`prepare_for_inference`
-(flash kernels and inference state of every :class:`SupportsFlash`
-module, eval mode) and :func:`capture_cuda_graph`.
+(flash kernels and inference state of every module with a flash path,
+eval mode) and :func:`capture_cuda_graph`.
 """
 
 import copy
@@ -17,11 +17,11 @@ import torch
 
 from ...data.atomic_data import AtomicData
 from ...data._keys import CELL_KEY, PBC_KEY, POSITIONS_KEY
-from .mixin import (
+from .path import (
     TABLE_TOLERANCE,
-    SupportsFlash,
     check_tolerance,
     enable_flash_kernels,
+    prepare_flash_paths,
 )
 
 # With inductor's on-disk caches, a process reuses a graph compiled for an
@@ -41,16 +41,14 @@ def prepare_for_inference(
     tolerance: float = TABLE_TOLERANCE,
 ) -> torch.nn.Module:
     """A copy of ``model`` with the flash kernels and the inference state
-    (e.g. SchNet filter tables) of every :class:`SupportsFlash` module,
+    (e.g. SchNet filter tables) of every module with a flash path,
     frozen in eval mode; ``model`` itself is unchanged. Raises
     ``ValueError`` for a periodic cell a module can't handle (see
     :func:`~mlcg.nn.kernels.pbc.check_cells`). One forward on ``data`` fills
     ``data.out``, so that compiling it later traces fewer graphs."""
     check_tolerance(tolerance)
     model = enable_flash_kernels(copy.deepcopy(model))
-    for module in model.modules():
-        if isinstance(module, SupportsFlash):
-            module.prepare_inference(data, num_knots, tolerance)
+    prepare_flash_paths(model, data, num_knots, tolerance)
     model.eval().requires_grad_(False)
     model(data)
     return model

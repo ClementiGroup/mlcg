@@ -6,8 +6,7 @@ from typing import Optional, Dict, Final
 
 
 from .base import _Prior
-from ..flash_models.prior import FourierSeriesFlashPath
-from ..kernels.models.prior import flash_dihedral
+from ..flash_models.path import flash_of
 from ...data import AtomicData, get_num_graphs
 from ...geometry import (
     compute_torsions,
@@ -15,7 +14,7 @@ from ...geometry import (
 )
 
 
-class FourierSeries(FourierSeriesFlashPath, _Prior):
+class FourierSeries(_Prior):
     r"""
     Prior class representing a fourier series of a periodic variable $\theta$.
     The energy computed is given by the follwoing function
@@ -138,8 +137,9 @@ class FourierSeries(FourierSeriesFlashPath, _Prior):
             example/structure
         """
 
-        if self._uses_kernels(data):
-            return self.flash_forward(data)
+        flash = flash_of(self)
+        if flash is not None and flash.handles(data):
+            return flash(self, data)
         mapping_batch = data.neighbor_list[self.name]["mapping_batch"]
 
         features = self.data2features(data).flatten()
@@ -456,7 +456,6 @@ class Dihedral(FourierSeries):
 
     name: Final[str] = "dihedrals"
     _order: Final[int] = 4
-    _kernel_op = staticmethod(flash_dihedral)
 
     def __init__(
         self,
