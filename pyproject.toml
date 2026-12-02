@@ -11,7 +11,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mlcg"
-version = "0.2.1"
+version = "0.2.2"
 description = "A collection of tools for processing raw simulation data for use in training machine-learned, coarse-grained (CG) force fields using the MLCG library"
 readme = { file = "README.rst", content-type = "text/x-rst" }
 requires-python = "==3.12.*"
@@ -35,7 +35,7 @@ dependencies = [
     "h5py>=3.15.1",
     "ipython",
     "ipywidgets",
-    "jsonargparse[signatures]>=4.42.0",
+    "jsonargparse[signatures]>=4.53.0",
     "matplotlib>=3.10.7",
     "mdtraj>=1.11.0",
     "nglview",
@@ -173,6 +173,10 @@ filterwarnings = [
 ]
 
 [tool.uv]
+# The Cython extension needs the CPython headers (Python.h). System Pythons on
+# clusters often lack them (no python3-devel package), so always use a
+# uv-managed (python-build-standalone) interpreter, which ships the headers.
+python-preference = "only-managed"
 override-dependencies = ["e3nn==0.5.3"]
 # Keep no-build-isolation-package as a fallback: if no pre-built PyG wheel is
 # found for this platform, pyg_lib will be built from source and needs
