@@ -161,6 +161,13 @@ def test_block_called_with_flash_needs_its_path():
     assert torch.equal(block(torch.ones(2), flash=True), 2 * torch.ones(2))
 
 
+@pytest.mark.parametrize("training", [True, False])
+def test_path_starts_in_the_mode_of_its_module(training):
+    net = enable_flash_kernels(Net([Scale()]).train(training))
+    assert flash_of(net).training is training
+    assert flash_of(net.blocks[0]).training is training
+
+
 def test_saved_copied_trained_reloaded():
     net = enable_flash_kernels(Net([Scale(), Scale()]))
     prepare_flash_paths(net, None)

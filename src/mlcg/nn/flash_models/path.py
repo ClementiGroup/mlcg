@@ -81,7 +81,11 @@ The kernels must reproduce the standard path to float32 accuracy, and be
 differentiable twice if they are used in training.
 :meth:`FlashPath.supports` refuses the configurations the path was not
 written for; a refused module keeps its standard path and no path below
-it, and :func:`enable_flash_kernels` says so in a warning. A model's path
+it, and :func:`enable_flash_kernels` says so in a warning. Nothing checks
+the blocks for the model: a model's ``supports`` must itself check that
+every block it hands the graph to has its path
+(``flash_of(block) is not None``; the blocks are attached first). A block
+called with ``flash=`` and no path raises ``RuntimeError``. A model's path
 prepares the paths of its blocks (:meth:`FlashPath.prepare` is called on
 the outermost attached paths). Example, with an exact kernel and an
 inference-only table::
@@ -284,7 +288,25 @@ def _detach(module: torch.nn.Module):
 
 def _attach(module: torch.nn.Module, name: str, refused: List[str]):
     """Attaches the paths of ``module`` and of the modules below it,
-    children first, so that a model's ``supports`` sees its blocks."""
+    children first, so that a model's ``supports`` sees its blocks.
+
+    Each module ends in one of three states:
+
+    - *attached*: its exact class has a registered path and
+      :meth:`FlashPath.supports` accepts the module. The path starts in
+      the module's mode (training or eval); one already attached is kept,
+      with its inference state.
+    - *refused*: ``supports`` returns a reason, or the class is an
+      unregistered subclass of a registered class. The reason is added to
+      ``refused`` and **every path below the module is removed**.
+    - *untouched*: no path is registered for the class or for any of its
+      bases (e.g. a ``Linear``).
+
+    A refused module therefore runs entirely on its standard path, never
+    with part of its blocks on the flash path: a ``StandardSchNet`` with
+    one unsupported ``CFConv`` gets no path, and neither do its other
+    blocks. The refusal stops at that module: the rest of the model (e.g.
+    the priors next to the network) keeps its paths."""
     for child_name, child in module.named_children():
         if child_name != "flash":
             _attach(child, f"{name}.{child_name}", refused)
@@ -300,7 +322,8 @@ def _attach(module: torch.nn.Module, name: str, refused: List[str]):
         refused.append(f"{name} ({type(module).__name__}): {reason}")
         _detach(module)
     elif path_class is not None and type(flash_of(module)) is not path_class:
-        module.flash = path_class(module)
+        path = path_class(module)
+        module.flash = path if module.training else path.eval()
 
 
 def enable_flash_kernels(
@@ -310,7 +333,14 @@ def enable_flash_kernels(
     any depth) in place, or removes them all, and returns ``model``. A
     module whose path refuses it, or whose class is an unregistered subclass
     of a registered one, keeps its standard path and no flash path below it;
-    all of them are named in one warning."""
+    all of them are named in one warning.
+
+    A refused module runs entirely on its standard path, never with part of
+    its blocks on the flash path: a ``StandardSchNet`` with one unsupported
+    ``CFConv`` gets no path, and neither do its other blocks. The refusal
+    stops at that module: the rest of the model (e.g. the priors next to
+    the network) keeps its flash paths. Read the warning: a refused network
+    is correct but as slow as before."""
     if not enabled:
         _detach(model)
         return model
