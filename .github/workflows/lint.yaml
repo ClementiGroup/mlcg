@@ -3,9 +3,12 @@ name: Lint
 on:
   push:
     branches: [ main ]
-  pull_request_target: # Run on fork PRs
+  pull_request:
     branches: [ main ]
     types: [opened, reopened, synchronize]
+
+permissions:
+  contents: read
 
 jobs:
   run-linters:
@@ -23,9 +26,5 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install black==26.1
-      - name: Run linters
-        uses: wearerequired/lint-action@v2.3.0
-        with:
-          github_token: ${{ secrets.github_token }}
-          # Enable your linters here
-          black: true
+      - name: Run black
+        run: black --check --diff .
