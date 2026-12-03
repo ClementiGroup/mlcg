@@ -27,10 +27,7 @@ from mlcg.neighbor_list.neighbor_list import atomic_data2neighbor_list
 from mlcg.pl.h5_data_ng import H5DataModule
 
 EXAMPLE_DIR = (
-    Path(__file__).resolve().parents[3]
-    / "examples"
-    / "h5_pl"
-    / "multiple_molecules_with_pbc"
+    Path(__file__).resolve().parents[3] / "examples" / "h5_pl" / "noise_and_pbc"
 )
 H5_PATH = EXAMPLE_DIR / "bilayer_with_pbc.h5"
 PARTITION_YAML = EXAMPLE_DIR / "bilayer_partition.yaml"
@@ -38,14 +35,13 @@ PARTITION_YAML = EXAMPLE_DIR / "bilayer_partition.yaml"
 METASET = "POPC"
 MOLECULE = "bilayer"
 BEADS_PER_LIPID = 12
-DATA_GRP = "POPC_memb/popc"
 
 HDF_KEY_MAPPING = {
     "embeds": "attrs:cg_embeds",
-    "coords": f"{DATA_GRP}/cg_coords",
-    "forces": f"{DATA_GRP}/cg_delta_forces",
-    "cell": f"{DATA_GRP}/cell",
-    "pbc": f"{DATA_GRP}/pbc",
+    "coords": "cg_coords",
+    "forces": "cg_forces",
+    "cell": "cell",
+    "pbc": "pbc",
 }
 
 BATCH_SIZE = 3
@@ -119,9 +115,9 @@ def test_example_h5_layout():
             embeds,
             np.tile(embeds[:BEADS_PER_LIPID], len(embeds) // BEADS_PER_LIPID),
         )
-        d = grp[DATA_GRP]
+        d = grp
         assert d["cg_coords"].shape == (n_frames, len(embeds), 3)
-        assert d["cg_delta_forces"].shape == (n_frames, len(embeds), 3)
+        assert d["cg_forces"].shape == (n_frames, len(embeds), 3)
         assert d["cell"].shape == (n_frames, 3, 3)
         assert d["pbc"].shape == (n_frames, 3)
         assert d["pbc"].dtype == np.bool_
