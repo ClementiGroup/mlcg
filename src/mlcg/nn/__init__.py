@@ -43,6 +43,17 @@ from .so3krates import So3krates, StandardSo3krates
 from .lr_scheduler import CustomStepLR
 from .utils import sparsify_prior_module, desparsify_prior_module
 from .allegro import StandardAllegro
+from .flash_models import (
+    FlashPath,
+    enable_flash_kernels,
+    flash_of,
+    flash_path_for,
+    optimize_for_inference,
+)
+
+# the flash paths of the classes above register themselves on import
+from .flash_models import prior as _flash_prior, schnet as _flash_schnet
+from .kernels import RadiusCSR, csr_from_edge_index
 
 __all__ = [
     "GradientsOut",
@@ -70,6 +81,9 @@ __all__ = [
     "HarmonicAngles",
     "HarmonicBonds",
     "Repulsion",
+    "Dihedral",
+    "Polynomial",
+    "QuarticAngles",
     "MLP",
     "TypesMLP",
     "Attention",
@@ -84,6 +98,8 @@ __all__ = [
     "refresh_module_",
     "load_and_adapt_old_checkpoint",
     "fixed_pyg_inspector",
+    "sparsify_prior_module",
+    "desparsify_prior_module",
     "PaiNN",
     "StandardPaiNN",
     "RBFRegularizedPaiNN",
@@ -96,4 +112,11 @@ __all__ = [
     "StandardSo3krates",
     "CustomStepLR",
     "StandardAllegro",
+    "FlashPath",
+    "enable_flash_kernels",
+    "flash_of",
+    "flash_path_for",
+    "optimize_for_inference",
+    "RadiusCSR",
+    "csr_from_edge_index",
 ]

@@ -7,7 +7,8 @@ from typing import Final, Dict, Optional
 
 
 from .base import _Prior
-from ...data.atomic_data import AtomicData
+from ..flash_models.path import flash_of
+from ...data import AtomicData, get_num_graphs
 from ...geometry.topology import Topology
 from ...geometry.internal_coordinates import (
     compute_distances,
@@ -107,12 +108,17 @@ class Harmonic(_Prior):
             populated with the predicted energies for each
             example/structure
         """
+        flash = flash_of(self)
+        if flash is not None and flash.handles(data):
+            return flash(self, data)
         mapping_batch = data.neighbor_list[self.name]["mapping_batch"]
         params = self.data2parameters(data)
         features = self.data2features(data).flatten()
         y = Harmonic.compute(features, **params)
-        y = scatter(y, mapping_batch, dim=0, reduce="sum")
-        data.out[self.name] = {"energy": y}
+        y = scatter(
+            y, mapping_batch, dim=0, reduce="sum", dim_size=get_num_graphs(data)
+        )
+        data.out.setdefault(self.name, {}).update({"energy": y})
         return data
 
     @staticmethod
@@ -542,8 +548,10 @@ class ShiftedPeriodicHarmonicImpropers(Harmonic):
         features = self.data2features(data).flatten()
 
         y = Harmonic.compute(features, **params)
-        y = scatter(y, mapping_batch, dim=0, reduce="sum")
-        data.out[self.name] = {"energy": y}
+        y = scatter(
+            y, mapping_batch, dim=0, reduce="sum", dim_size=get_num_graphs(data)
+        )
+        data.out.setdefault(self.name, {}).update({"energy": y})
         return data
 
 

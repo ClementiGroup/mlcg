@@ -5,7 +5,7 @@ from typing import Optional, Dict
 
 
 from .base import _Prior
-from ...data.atomic_data import AtomicData
+from ...data import AtomicData, get_num_graphs
 from ...geometry.topology import Topology
 from ...geometry.internal_coordinates import (
     compute_distances,
@@ -130,8 +130,10 @@ class Polynomial(_Prior):
             ks,
             V0s,
         )
-        y = scatter(y, mapping_batch, dim=0, reduce="sum")
-        data.out[self.name] = {"energy": y}
+        y = scatter(
+            y, mapping_batch, dim=0, reduce="sum", dim_size=get_num_graphs(data)
+        )
+        data.out.setdefault(self.name, {}).update({"energy": y})
         return data
 
     @staticmethod
