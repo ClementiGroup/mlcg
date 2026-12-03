@@ -5,7 +5,6 @@ Flash paths of the SchNet modules of :mod:`mlcg.nn.schnet`
 and :class:`~mlcg.nn.schnet.RBFRegularizedSchNet`.
 """
 
-import math
 import warnings
 from typing import Optional
 
@@ -21,8 +20,6 @@ from ..schnet import (
     StandardSchNet,
 )
 from .path import (
-    FIRST_NUM_KNOTS,
-    MAX_NUM_KNOTS,
     TABLE_TOLERANCE,
     FlashGraph,
     FlashPath,
@@ -97,34 +94,20 @@ class CFConvFlash(FlashPath):
         ``rbf_layer``'s cutoff) and keeps it as :attr:`table`. It uses
         ``num_knots`` knots, or, if ``None``, the smallest power of two
         meeting ``tolerance`` (relative): the next size is predicted from
-        the O(h^4) error and then verified, up to ``MAX_NUM_KNOTS``. Raises
-        ``ValueError`` if the filter can't meet ``tolerance`` (e.g.
+        the O(h^4) error and then verified (:func:`build_filter_table`).
+        Raises ``ValueError`` if the filter can't meet ``tolerance`` (e.g.
         non-smooth activations) or if ``tolerance`` is below the float32
         floor. Weights changed by hand afterwards need another call
         (``train()`` and ``load_state_dict`` drop the table)."""
         check_tolerance(tolerance)
-        cutoff_upper = float(rbf_layer.cutoff.cutoff_upper)
-
-        def table_on(knots):
-            return build_filter_table(
-                conv.filter_network, rbf_layer, conv.cutoff, cutoff_upper, knots
-            )
-
-        knots = num_knots or FIRST_NUM_KNOTS
-        table, error = table_on(knots)
-        while num_knots is None and error > tolerance and knots < MAX_NUM_KNOTS:
-            predicted = knots * (error / tolerance) ** 0.25
-            knots = min(MAX_NUM_KNOTS, 1 << math.ceil(math.log2(predicted)))
-            previous = error
-            table, error = table_on(knots)
-            if error >= previous:  # at the float32 floor: more knots won't help
-                break
-        if error > tolerance:
-            raise ValueError(
-                f"Filter table error {error:.2e} exceeds {tolerance:.0e} "
-                f"with {knots} knots"
-            )
-        self.table = table
+        self.table, _ = build_filter_table(
+            conv.filter_network,
+            rbf_layer,
+            conv.cutoff,
+            float(rbf_layer.cutoff.cutoff_upper),
+            num_knots,
+            tolerance,
+        )
 
 
 @flash_path_for(StandardSchNet)
