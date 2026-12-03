@@ -8,28 +8,22 @@ on is still a ``StandardSchNet``, with the same parameters and state dict.
 Using the optimizations
 -----------------------
 
-The flash path is off by default. The entry points switch it on for every
-module of a model that has one, at any depth (priors and networks inside
-``SumOut``/``GradientsOut``, or inside a user's own container):
+The flash path is off by default. For inference,
+:func:`~mlcg.nn.flash_models.optimize_for_inference` switches it on for
+every module of a model that has one, at any depth (priors and networks
+inside ``SumOut``/``GradientsOut``, or inside a user's own container), and
+returns a fast copy of the model (flash kernels, inference state such as
+SchNet filter tables, eval mode, optionally ``torch.compile`` and a CUDA
+graph). The model passed in is not modified::
 
-- inference (MD): :func:`~mlcg.nn.flash_models.optimize_for_inference`
-  returns a fast copy of the model (flash kernels, inference state such as
-  SchNet filter tables, eval mode, optionally ``torch.compile`` and a CUDA
-  graph). The model passed in is not modified::
+    from mlcg.nn.flash_models import optimize_for_inference
 
-      from mlcg.nn.flash_models import optimize_for_inference
+    fast, report = optimize_for_inference(model, data)  # data: one batch
+    data = fast(data)                           # energies and forces in data.out
 
-      fast, report = optimize_for_inference(model, data)  # data: one batch
-      data = fast(data)                           # energies and forces in data.out
-
-  In an mlcg simulation the same is selected with ``optimize`` (a dict, or
-  ``"auto"`` to compile only if that is faster), together with
-  ``specialize_priors=True``.
-- training: :func:`enable_flash_kernels` switches on the exact fused
-  kernels, which are trainable (double backward for force matching) and
-  give the same results as the standard path::
-
-      model = enable_flash_kernels(model)
+In an mlcg simulation the same is selected with ``optimize`` (a dict, or
+``"auto"`` to compile only if that is faster), together with
+``specialize_priors=True``.
 
 Saving is unaffected: ``torch.save`` of a model with its flash path on
 writes the standard model, which loads in any mlcg version, also one
