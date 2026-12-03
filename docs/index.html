@@ -242,6 +242,17 @@ recreated.</p>
 <p>Installing with <code class="docutils literal notranslate"><span class="pre">pip</span></code> instead of <code class="docutils literal notranslate"><span class="pre">uv</span></code> is also possible, but requires
 installing dependencies in a specific order to avoid version conflicts
 between optional model backends — see <a href="#id4"><span class="problematic" id="id5">`Installation with pip`_</span></a> below.</p>
+<p><strong>Troubleshooting</strong></p>
+<p><em>Installing in HPC systems</em></p>
+<p>For Cython to work properly, <code class="docutils literal notranslate"><span class="pre">gcc</span></code>, the C compiler, needs to be available
+on the <code class="docutils literal notranslate"><span class="pre">PATH</span></code>. In a cluster or any other HPC environment, sometimes you need
+to explicitly load a <code class="docutils literal notranslate"><span class="pre">gcc</span></code> module for this. <em>Please consult the documentation
+of your HPC resource for instructions on how to do this</em>.</p>
+<p><em>Cython fails to build extensions</em></p>
+<p>In some cases the Cython extension fails to build even if most of the steps
+have been followed well. Forcing Python to version 3.12.16 can sometimes fix
+this error. In <code class="docutils literal notranslate"><span class="pre">uv</span></code>, this can be specified with <code class="docutils literal notranslate"><span class="pre">--python</span> <span class="pre">3.12.16</span></code> when
+creating the environment.</p>
 </section>
 <section id="examples">
 <h2>Examples<a class="headerlink" href="#examples" title="Link to this heading">#</a></h2>
