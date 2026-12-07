@@ -6,9 +6,9 @@ from typing import Optional, Dict, Final
 
 
 from .base import _Prior
-from ...data.atomic_data import AtomicData
-from ...geometry.topology import Topology
-from ...geometry.internal_coordinates import (
+from ..flash_models.path import flash_of
+from ...data import AtomicData, get_num_graphs
+from ...geometry import (
     compute_torsions,
     compute_angles_raw,
 )
@@ -137,13 +137,18 @@ class FourierSeries(_Prior):
             example/structure
         """
 
+        flash = flash_of(self)
+        if flash is not None and flash.handles(data):
+            return flash(self, data)
         mapping_batch = data.neighbor_list[self.name]["mapping_batch"]
 
         features = self.data2features(data).flatten()
         params = self.data2parameters(data)
         y = FourierSeries.compute(features, **params)
-        y = scatter(y, mapping_batch, dim=0, reduce="sum")
-        data.out[self.name] = {"energy": y}
+        y = scatter(
+            y, mapping_batch, dim=0, reduce="sum", dim_size=get_num_graphs(data)
+        )
+        data.out.setdefault(self.name, {})["energy"] = y
         return data
 
     @staticmethod

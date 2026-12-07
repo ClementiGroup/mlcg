@@ -1,14 +1,13 @@
-from typing import List, Callable, Dict
+from copy import deepcopy
+import json
 import tempfile
 import torch
 import numpy as np
 import pytest
-from copy import deepcopy
-from torch_geometric.data.collate import collate
-from ase.atoms import Atoms
 
 from mlcg.simulation.base import _Simulation
 from mlcg.simulation.langevin import (
+    LangevinBenchmark,
     LangevinSimulation,
     OverdampedSimulation,
 )
@@ -18,9 +17,16 @@ from mlcg.data._keys import (
     MASS_KEY,
     POSITIONS_KEY,
     VELOCITY_KEY,
+    FORCE_KEY,
     ATOM_TYPE_KEY,
 )
 from mlcg.mol_utils import _get_initial_data, _ASE_prior_model
+
+from mlcg.nn.schnet import StandardSchNet
+from mlcg.nn.radial_basis import ExpNormalBasis
+from mlcg.nn.cutoff import CosineCutoff
+from mlcg.nn import GradientsOut, SumOut
+from mlcg.nn.flash_models import enable_flash_kernels
 
 torch_pi = torch.tensor(np.pi)
 
@@ -190,6 +196,61 @@ def test_simulation_run(
         full_model, initial_data_list, betas
     )
     simulation.simulate()
+
+
+def test_langevin_benchmark(ASE_prior_model, get_initial_data, tmp_path):
+    """The benchmark runs the same trajectory as ``LangevinSimulation`` and
+    reports the timing of the steps after the warm-up."""
+    data_dictionary = ASE_prior_model()
+    initial_data_list = get_initial_data(
+        data_dictionary["molecule"],
+        data_dictionary["neighbor_lists"],
+        corruptor=None,
+        add_masses=True,
+    )
+    kwargs = dict(friction=1.0, n_timesteps=50, save_interval=5, random_seed=0)
+    coords = []
+    for sim_class, extra in [
+        (LangevinSimulation, {}),
+        (
+            LangevinBenchmark,
+            dict(timesteps_burnout=10, chunk_steps=10, timestep_fs=4.0),
+        ),
+    ]:
+        sim = sim_class(
+            filename=tmp_path / sim_class.__name__,
+            export_interval=25,
+            **kwargs,
+            **extra,
+        )
+        sim.attach_model_and_configurations(
+            data_dictionary["model"], initial_data_list, 1.0
+        )
+        sim.simulate()
+        coords.append(sim.simulated_coords)
+    torch.testing.assert_close(*coords, rtol=0, atol=0)
+
+    results = sim.results
+    assert results["steps_timed"] == 40
+    assert len(results["chunk_ms_per_step"]) == 4
+    assert (
+        0
+        < results["ms_per_step_min"]
+        <= results["ms_per_step"]
+        <= results["ms_per_step_max"]
+    )
+    assert results["recompiles"] == 0
+    assert results["prepare_s"] > 0 and results["warmup_s"] > 0
+    assert results["n_structures"] == len(initial_data_list)
+    per_day = 4e-6 * 86400 * results["steps_per_s"]
+    assert results["ns_per_day_per_structure"] == pytest.approx(per_day)
+    with open(f"{sim.filename}_benchmark.json") as file:
+        assert json.load(file) == results
+
+    with pytest.raises(ValueError, match="must cover the warm-up"):
+        LangevinBenchmark(
+            filename=tmp_path / "short", timesteps_burnout=45, **kwargs
+        )
 
 
 def test_overdamped_save_velocities_raises(tmp_path):
@@ -537,18 +598,18 @@ def test_maxwell_boltzmann_stats():
     sampled_velocities = LangevinSimulation.sample_maxwell_boltzmann(
         betas, masses
     )
-    emperical_expectation = torch.sqrt(
+    empirical_expectation = torch.sqrt(
         (sampled_velocities**2).sum(dim=1)
     ).mean()
-    emperical_expectation_2 = (sampled_velocities**2).sum(dim=1).mean()
+    empirical_expectation_2 = (sampled_velocities**2).sum(dim=1).mean()
     theory_expectation = torch.sqrt(8 / (torch_pi * betas[0] * masses[0]))
     theory_expectation_2 = 3 / (betas[0] * masses[0])
 
-    np.testing.assert_almost_equal(
-        emperical_expectation.numpy(), theory_expectation.numpy(), decimal=2
+    torch.testing.assert_close(
+        empirical_expectation, theory_expectation, atol=1e-2, rtol=1e-5
     )
-    np.testing.assert_almost_equal(
-        emperical_expectation_2.numpy(), theory_expectation_2.numpy(), decimal=2
+    torch.testing.assert_close(
+        empirical_expectation_2, theory_expectation_2, atol=1e-2, rtol=1e-5
     )
 
 
@@ -594,3 +655,13 @@ def test_pt_velocity_init(tmp_path):
             theory_expectation_2.numpy(),
             decimal=1,
         )
+
+
+def flash_cgschnet_model():
+    standard_basis = ExpNormalBasis(cutoff=5)
+    standard_cutoff = CosineCutoff(cutoff_upper=5)
+    test_flash_schnet = StandardSchNet(
+        standard_basis, standard_cutoff, [128, 128]
+    )
+    enable_flash_kernels(test_flash_schnet)
+    return GradientsOut(test_flash_schnet, targets=[FORCE_KEY])

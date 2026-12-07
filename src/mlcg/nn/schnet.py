@@ -7,12 +7,13 @@ from ..neighbor_list.neighbor_list import (
     atomic_data2neighbor_list,
     validate_neighborlist,
 )
-from ..data.atomic_data import AtomicData, ENERGY_KEY
+from ..data.atomic_data import AtomicData, ENERGY_KEY, get_num_graphs
 from ..geometry.internal_coordinates import compute_distances
 from .mlp import MLP
 from ._module_init import init_xavier_uniform
 
 from .radial_basis import RegularizedBasis
+from .flash_models.path import FlashGraph, attached_flash, flash_of
 from typing_extensions import deprecated
 
 
@@ -157,9 +158,15 @@ class SchNet(torch.nn.Module):
             )
 
         energy = self.output_network(x, data)
-        energy = scatter(energy, data.batch, dim=0, reduce="sum")
+        energy = scatter(
+            energy,
+            data.batch,
+            dim=0,
+            reduce="sum",
+            dim_size=get_num_graphs(data),
+        )
         energy = energy.flatten()
-        data.out[self.name] = {ENERGY_KEY: energy}
+        data.out.setdefault(self.name, {}).update({ENERGY_KEY: energy})
 
         return data
 
@@ -232,10 +239,11 @@ class InteractionBlock(torch.nn.Module):
     def forward(
         self,
         x: torch.Tensor,
-        edge_index: torch.Tensor,
-        edge_weight: torch.Tensor,
-        edge_attr: torch.Tensor,
+        edge_index: Optional[torch.Tensor] = None,
+        edge_weight: Optional[torch.Tensor] = None,
+        edge_attr: Optional[torch.Tensor] = None,
         *args,
+        flash: Optional[FlashGraph] = None,
     ) -> torch.Tensor:
         r"""Forward pass through the interaction block.
 
@@ -251,6 +259,9 @@ class InteractionBlock(torch.nn.Module):
         edge_attr:
             Graph edge attributes (eg, expanded distances), of shape
             (total_num_edges, num_rbf)
+        flash:
+            Flash path only (keyword), in place of the edge arguments: the
+            graph, a :class:`~mlcg.nn.flash_models.FlashGraph`.
 
         Returns
         -------
@@ -258,8 +269,10 @@ class InteractionBlock(torch.nn.Module):
             Updated embedded features of shape (num_examples * num_atoms,
             hidden_channels)
         """
-
-        x = self.conv(x, edge_index, edge_weight, edge_attr)
+        if flash is None:
+            x = self.conv(x, edge_index, edge_weight, edge_attr)
+        else:
+            x = self.conv(x, flash=flash)
         x = self.activation(x)
         x = self.lin(x)
         return x
@@ -267,6 +280,9 @@ class InteractionBlock(torch.nn.Module):
 
 class CFConv(MessagePassing):
     r"""Continuous filter convolutions for `SchNet`.
+
+    Flash path, when called with ``flash=``:
+    :class:`~mlcg.nn.flash_models.schnet.CFConvFlash`.
 
     Parameters
     ----------
@@ -283,6 +299,7 @@ class CFConv(MessagePassing):
     aggr:
         Aggregation scheme for continuous filter output. For all options,
         see `here <https://pytorch-geometric.readthedocs.io/en/latest/notes/create_gnn.html?highlight=MessagePassing#the-messagepassing-base-class>`.
+
     """
 
     def __init__(
@@ -315,9 +332,10 @@ class CFConv(MessagePassing):
     def forward(
         self,
         x: torch.Tensor,
-        edge_index: torch.Tensor,
-        edge_weight: torch.Tensor,
-        edge_attr: torch.Tensor,
+        edge_index: Optional[torch.Tensor] = None,
+        edge_weight: Optional[torch.Tensor] = None,
+        edge_attr: Optional[torch.Tensor] = None,
+        flash: Optional[FlashGraph] = None,
     ) -> torch.Tensor:
         r"""Forward pass through the continuous filter convolution.
 
@@ -326,13 +344,16 @@ class CFConv(MessagePassing):
         x:
             Embedded features of shape (num_examples * num_atoms,
             hidden_channels)
-        edge_index
+        edge_index:
             Graph edge index tensor of shape (2, total_num_edges)
         edge_weight:
             Graph edge weight (eg, distances), of shape (total_num_edges)
         edge_attr:
             Graph edge attributes (eg, expanded distances), of shape
             (total_num_edges, num_rbf)
+        flash:
+            Flash path only (keyword), in place of the edge arguments: the
+            graph, a :class:`~mlcg.nn.flash_models.FlashGraph`.
 
         Returns
         -------
@@ -340,6 +361,8 @@ class CFConv(MessagePassing):
             Updated embedded features of shape (num_examples * num_atoms,
             hidden_channels)
         """
+        if flash is not None:
+            return attached_flash(self)(self, x, flash)
         C = self.cutoff(edge_weight)
         W = self.filter_network(edge_attr) * C.view(-1, 1)
 
@@ -375,6 +398,8 @@ class StandardSchNet(SchNet):
     """Small wrapper class for :ref:`mlcg.nn.SchNet` to simplify the definition of the
     SchNet model through an input file. The upper distance cutoff attribute
     in is set by default to match the upper cutoff value in the cutoff function.
+
+    Flash path: :class:`~mlcg.nn.flash_models.schnet.StandardSchNetFlash`.
 
     Parameters
     ----------
@@ -484,6 +509,11 @@ class StandardSchNet(SchNet):
             nls_distance_method=nls_distance_method,
             excluded_order=excluded_order,
         )
+
+    def forward(self, data: AtomicData) -> AtomicData:
+        if (flash := flash_of(self)) is not None:
+            return flash(self, data)
+        return super().forward(data)
 
 
 @deprecated(
@@ -711,6 +741,7 @@ class RBFRegularizedSchNet(StandardSchNet):
     This is a StandardSchNet model where the RBF components are weighted via Hadamard product with couple-specific
     vectors. Each tuple of bead types has its own vector.
     The models also adds the key radial_filters to the output dictionary, containing the regularization parameters.
+    Flash path: :class:`~mlcg.nn.flash_models.schnet.RBFRegularizedSchNetFlash`.
 
     """
         + __params_onwards
@@ -761,6 +792,8 @@ class RBFRegularizedSchNet(StandardSchNet):
 
     def forward(self, data: AtomicData) -> AtomicData:
         r"""Forward pass through the SchNet architecture with independent regularizations."""
+        if (flash := flash_of(self)) is not None:
+            return flash(self, data)
         x = self.embedding_layer(data.atom_types)
 
         neighbor_list = data.neighbor_list.get(self.name)
@@ -802,7 +835,13 @@ class RBFRegularizedSchNet(StandardSchNet):
             )
 
         energy = self.output_network(x, data)
-        energy = scatter(energy, data.batch, dim=0, reduce="sum")
+        energy = scatter(
+            energy,
+            data.batch,
+            dim=0,
+            reduce="sum",
+            dim_size=get_num_graphs(data),
+        )
         energy = energy.flatten()
         data.out[self.name] = {
             ENERGY_KEY: energy,
