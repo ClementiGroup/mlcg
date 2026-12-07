@@ -72,7 +72,7 @@ Maintainers will respond with proportionate action: a private warning, a public 
 ### 3. New code needs tests
 
 - Any pull request that **adds new code or features** must include tests for it.
-- A **bug fix** should include a regression test that fails without the fix.
+- Any prominent **bug fix** should include a "regression" test that fails without the fix. We reserve the right to demand such a test.
 - Tests must pass locally and in CI before review.
 - Exceptions are typically documentation changes, typo fixes, pure refactors already covered by existing tests, and trivial changes. If you think your change doesn't need tests, say why in the pull request and the maintainers will decide.
 
