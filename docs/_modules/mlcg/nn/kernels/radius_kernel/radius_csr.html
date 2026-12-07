@@ -1,0 +1,590 @@
+<!DOCTYPE html>
+<html lang="en" data-accent-color="plum" data-content_root="../../../../../">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"><title>mlcg.nn.kernels.radius_kernel.radius_csr - mlcg 0.1.3 documentation</title><link rel="index" title="Index" href="../../../../../genindex.html" /><link rel="search" title="Search" href="../../../../../search.html" /><script>
+    function setColorMode(t){let e=document.documentElement;e.setAttribute("data-color-mode",t);let a=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches,s=t;"auto"===t&&(s=a?"dark":"light"),"light"===s?(e.classList.remove("dark"),e.classList.add("light")):(e.classList.remove("light"),e.classList.add("dark"))}
+    setColorMode(localStorage._theme||"auto");
+  </script><link rel="stylesheet" type="text/css" href="../../../../../_static/pygments.css?v=31853864" />
+    <link rel="stylesheet" type="text/css" href="../../../../../_static/shibuya.css?v=2ceb65ce" />
+    <link rel="stylesheet" type="text/css" href="../../../../../_static/sphinx_autodoc_typehints.css?v=057ac668" />
+    <link media="print" rel="stylesheet" type="text/css" href="../../../../../_static/print.css?v=20ff2c19" />
+    <link rel="stylesheet" type="text/css" href="../../../../../_static/custom.css" />
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  --sy-f-text: "Inter", var(--sy-f-sys), var(--sy-f-cjk), sans-serif;
+  --sy-f-heading: "Inter", var(--sy-f-sys), var(--sy-f-cjk), sans-serif;
+}
+</style>
+    
+  <meta property="og:type" content="website"/><meta property="og:title" content="mlcg.nn.kernels.radius_kernel.radius_csr"/>
+    <meta name="twitter:card" content="summary"/>
+  </head>
+<body><div class="sy-head">
+  <div class="sy-head-blur"></div>
+  <div class="sy-head-inner sy-container mx-auto">
+    <a class="sy-head-brand" href="../../../../../index.html">
+      
+      
+      <strong>mlcg</strong>
+    </a>
+    <div class="sy-head-nav" id="head-nav">
+      <nav class="sy-head-links"></nav>
+      <div class="sy-head-extra flex items-center print:hidden"><form class="searchbox flex items-center" action="../../../../../search.html" method="get">
+  <input type="text" name="q" placeholder="Search" />
+  <kbd>/</kbd>
+</form><div class="sy-head-socials"></div></div>
+    </div>
+    <div class="sy-head-actions flex items-center shrink-0 print:hidden"><button class="js-theme theme-switch flex items-center"
+data-aria-auto="Switch to light color mode"
+data-aria-light="Switch to dark color mode"
+data-aria-dark="Switch to auto color mode">
+<i class="i-lucide theme-icon"></i>
+</button><button class="md:hidden flex items-center js-menu" aria-label="Menu" type="button" aria-controls="head-nav" aria-expanded="false">
+        <div class="hamburger">
+          <span class="hamburger_1"></span>
+          <span class="hamburger_2"></span>
+          <span class="hamburger_3"></span>
+        </div>
+      </button>
+    </div>
+  </div>
+</div>
+<div class="sy-page sy-container flex mx-auto">
+  <aside id="lside" class="sy-lside md:w-72 md:shrink-0 print:hidden">
+    <div class="sy-lside-inner md:sticky">
+      <div class="sy-scrollbar p-6">
+        <div class="globaltoc" data-expand-depth="0"><ul>
+<li class="toctree-l1"><a class="reference internal" href="../../../../../data/index.html">Data and datasets</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../../../../data/atom_data.html">Molecular Data Representation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../../../data/conventions.html">Data conventions</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../../../data/fixed_datasets.html">Fixed datasets</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../../../data/h5_datasets.html">H5 Dataset</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../../geometry/index.html">Geometry and Neighbor lists</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../../../../geometry/internal_coordinates.html">Internal Coordinate Functions</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../../../geometry/neighbor_list.html">Neighbor Lists</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../../../geometry/topology.html">Topology Utilities</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../../../geometry/statistics.html">Statistics Utilities</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../../models/index.html">Model utilities</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../../../../models/priors.html">Priors</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../../../models/cutoffs.html">Cutoff Functions</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../../../models/rbfs.html">Radial Basis Functions</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../../../models/mlip.html">MLIPs</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../../../models/wrappers.html">Gradient/sum wrappers</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../../../models/losses.html">Loss Functions</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../../training.html">Training</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../../inference.html">Faster inference</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../../simulation/index.html">Simulations</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../../../../simulation/langevin.html">Langevin Simulation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../../../simulation/overdamped.html">Overdamped Simulation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../../../simulation/parallel_tempering.html">Parallel Tempering Simulation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../../../simulation/utils.html">Simulation utilities</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../../misc/index.html">Miscellaneous utilities</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../../../../misc/coarse_graining.html">Coarse Graining</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../../../misc/utils.html">General utilities</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../../../misc/mol_utils.html">Molecular utilities</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../../dev/index.html">Developer Documentation</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../../../../dev/doc.html">Documentation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../../../dev/doc.html#dependencies">Dependencies</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../../../dev/doc.html#how-to-build">How to build</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../../../dev/doc.html#how-to-update-the-online-documentation">How to update the online documentation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../../../dev/tests.html">Tests</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../../examples.html">Examples</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../../bibliography.html">Bibliography</a></li>
+</ul>
+
+        </div>
+      </div>
+    </div>
+  </aside>
+  <div class="lside-overlay js-menu" role="button" aria-label="Close left sidebar" aria-controls="lside" aria-expanded="false"></div>
+  <aside id="rside" class="sy-rside pb-3 w-64 shrink-0 order-last">
+    <button class="rside-close js-menu xl:hidden" aria-label="Close Table of Contents" type="button" aria-controls="rside" aria-expanded="false">
+      <i class="i-lucide close"></i>
+    </button>
+    <div class="sy-scrollbar sy-rside-inner px-6 xl:top-16 xl:sticky xl:pl-0 pt-6 pb-4"><div id="ethical-ad-placement" data-ea-publisher="readthedocs"></div></div>
+  </aside>
+  <div class="rside-overlay js-menu" role="button" aria-label="Close Table of Contents" aria-controls="rside" aria-expanded="false"></div>
+  <main class="sy-main w-full max-sm:max-w-full print:pt-6">
+<div class="sy-breadcrumbs" role="navigation">
+  <div class="sy-breadcrumbs-inner flex items-center">
+    <div class="md:hidden mr-3">
+      <button class="js-menu" aria-label="Menu" type="button" aria-controls="lside" aria-expanded="false">
+        <i class="i-lucide menu"></i>
+      </button>
+    </div>
+    <ol class="flex-1" itemscope itemtype="https://schema.org/BreadcrumbList"><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <a itemprop="item" href="../../../../../index.html"><span itemprop="name">mlcg</span></a>
+        <span>/</span>
+        <meta itemprop="position" content="1" />
+      </li><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <a itemprop="item" href="../../../../index.html"><span itemprop="name">Module code</span></a>
+        <span>/</span>
+        <meta itemprop="position" content="2" />
+      </li><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <strong itemprop="name">mlcg.nn.kernels.radius_kernel.radius_csr</strong>
+        <meta itemprop="position" content="3" />
+      </li></ol>
+    <div class="xl:hidden ml-1">
+      <button class="js-menu" aria-label="Show table of contents" type="button" aria-controls="rside"
+        aria-expanded="false">
+        <i class="i-lucide outdent"></i>
+      </button>
+    </div>
+  </div>
+</div><div class="flex flex-col break-words justify-between">
+      <div class="relative min-w-0 max-w-6xl px-6 pb-6 pt-8 xl:px-12">
+  <article class="yue" role="main">
+          <h1>Source code for mlcg.nn.kernels.radius_kernel.radius_csr</h1><div class="highlight"><pre>
+<span></span><span data-line="1"><span class="kn">import</span><span class="w"> </span><span class="nn">math</span>
+</span><span data-line="2"><span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">List</span><span class="p">,</span> <span class="n">Optional</span><span class="p">,</span> <span class="n">Tuple</span>
+</span><span data-line="3">
+</span><span data-line="4"><span class="kn">import</span><span class="w"> </span><span class="nn">torch</span>
+</span><span data-line="5"><span class="kn">from</span><span class="w"> </span><span class="nn">.._triton</span><span class="w"> </span><span class="kn">import</span> <span class="n">tl</span><span class="p">,</span> <span class="n">triton</span>
+</span><span data-line="6"><span class="kn">from</span><span class="w"> </span><span class="nn">torch.library</span><span class="w"> </span><span class="kn">import</span> <span class="n">triton_op</span><span class="p">,</span> <span class="n">wrap_triton</span>
+</span><span data-line="7">
+</span><span data-line="8"><span class="kn">from</span><span class="w"> </span><span class="nn">..models.schnet.cfconv</span><span class="w"> </span><span class="kn">import</span> <span class="n">csr_from_edge_index</span>
+</span><span data-line="9"><span class="kn">from</span><span class="w"> </span><span class="nn">..pbc</span><span class="w"> </span><span class="kn">import</span> <span class="n">cell_validity</span><span class="p">,</span> <span class="n">minimum_image</span><span class="p">,</span> <span class="n">minimum_image_vectors</span>
+</span><span data-line="10"><span class="kn">from</span><span class="w"> </span><span class="nn">..utils</span><span class="w"> </span><span class="kn">import</span> <span class="n">ensure_contiguous</span>
+</span><span data-line="11">
+</span><span data-line="12"><span class="n">BLOCK_I</span> <span class="o">=</span> <span class="mi">16</span>
+</span><span data-line="13"><span class="n">BLOCK_J</span> <span class="o">=</span> <span class="mi">64</span>
+</span><span data-line="14"><span class="n">NUM_WARPS</span> <span class="o">=</span> <span class="mi">4</span>
+</span><span data-line="15">
+</span><span data-line="16">
+</span><span data-line="17"><span class="nd">@triton</span><span class="o">.</span><span class="n">jit</span>
+</span><span data-line="18"><span class="k">def</span><span class="w"> </span><span class="nf">radius_csr_kernel</span><span class="p">(</span>
+</span><span data-line="19">    <span class="n">pos_ptr</span><span class="p">,</span>
+</span><span data-line="20">    <span class="n">batch_ptr</span><span class="p">,</span>
+</span><span data-line="21">    <span class="n">graph_ptr</span><span class="p">,</span>
+</span><span data-line="22">    <span class="n">row_ptr</span><span class="p">,</span>
+</span><span data-line="23">    <span class="n">col_ptr</span><span class="p">,</span>
+</span><span data-line="24">    <span class="n">num_edges_ptr</span><span class="p">,</span>
+</span><span data-line="25">    <span class="n">cell_ptr</span><span class="p">,</span>
+</span><span data-line="26">    <span class="n">pbc_ptr</span><span class="p">,</span>
+</span><span data-line="27">    <span class="n">excl_ptr</span><span class="p">,</span>
+</span><span data-line="28">    <span class="n">excl_col_ptr</span><span class="p">,</span>
+</span><span data-line="29">    <span class="n">cutoff_sq</span><span class="p">,</span>
+</span><span data-line="30">    <span class="n">N</span><span class="p">,</span>
+</span><span data-line="31">    <span class="n">capacity</span><span class="p">,</span>
+</span><span data-line="32">    <span class="n">WRITE</span><span class="p">:</span> <span class="n">tl</span><span class="o">.</span><span class="n">constexpr</span><span class="p">,</span>
+</span><span data-line="33">    <span class="n">PBC</span><span class="p">:</span> <span class="n">tl</span><span class="o">.</span><span class="n">constexpr</span><span class="p">,</span>
+</span><span data-line="34">    <span class="n">EXCLUDE</span><span class="p">:</span> <span class="n">tl</span><span class="o">.</span><span class="n">constexpr</span><span class="p">,</span>
+</span><span data-line="35">    <span class="n">BLOCK_I</span><span class="p">:</span> <span class="n">tl</span><span class="o">.</span><span class="n">constexpr</span><span class="p">,</span>
+</span><span data-line="36">    <span class="n">BLOCK_J</span><span class="p">:</span> <span class="n">tl</span><span class="o">.</span><span class="n">constexpr</span><span class="p">,</span>
+</span><span data-line="37"><span class="p">):</span>
+</span><span data-line="38"><span class="w">    </span><span class="sd">"""One program per block of rows, looping over the rows' graphs.</span>
+</span><span data-line="39">
+</span><span data-line="40"><span class="sd">    ``WRITE=False`` stores the row degrees in ``row_ptr[1:]``.</span>
+</span><span data-line="41"><span class="sd">    ``WRITE=True`` reads the row offsets, writes each row's neighbours in</span>
+</span><span data-line="42"><span class="sd">    increasing ``j`` and clamps ``row_ptr`` to ``capacity``.</span>
+</span><span data-line="43"><span class="sd">    ``EXCLUDE`` drops the ``j`` listed in row ``i`` of the exclusion CSR.</span>
+</span><span data-line="44"><span class="sd">    """</span>
+</span><span data-line="45">    <span class="n">pid</span> <span class="o">=</span> <span class="n">tl</span><span class="o">.</span><span class="n">program_id</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
+</span><span data-line="46">    <span class="n">first</span> <span class="o">=</span> <span class="n">pid</span> <span class="o">*</span> <span class="n">BLOCK_I</span>
+</span><span data-line="47">    <span class="n">i</span> <span class="o">=</span> <span class="n">first</span> <span class="o">+</span> <span class="n">tl</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">BLOCK_I</span><span class="p">)</span>
+</span><span data-line="48">    <span class="n">i_ok</span> <span class="o">=</span> <span class="n">i</span> <span class="o">&lt;</span> <span class="n">N</span>
+</span><span data-line="49">    <span class="n">last</span> <span class="o">=</span> <span class="n">tl</span><span class="o">.</span><span class="n">minimum</span><span class="p">(</span><span class="n">first</span> <span class="o">+</span> <span class="n">BLOCK_I</span><span class="p">,</span> <span class="n">N</span><span class="p">)</span> <span class="o">-</span> <span class="mi">1</span>
+</span><span data-line="50">    <span class="n">j_start</span> <span class="o">=</span> <span class="n">tl</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="n">graph_ptr</span> <span class="o">+</span> <span class="n">tl</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="n">batch_ptr</span> <span class="o">+</span> <span class="n">first</span><span class="p">))</span><span class="o">.</span><span class="n">to</span><span class="p">(</span><span class="n">tl</span><span class="o">.</span><span class="n">int32</span><span class="p">)</span>
+</span><span data-line="51">    <span class="n">j_end</span> <span class="o">=</span> <span class="n">tl</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="n">graph_ptr</span> <span class="o">+</span> <span class="n">tl</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="n">batch_ptr</span> <span class="o">+</span> <span class="n">last</span><span class="p">)</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span><span class="o">.</span><span class="n">to</span><span class="p">(</span><span class="n">tl</span><span class="o">.</span><span class="n">int32</span><span class="p">)</span>
+</span><span data-line="52">
+</span><span data-line="53">    <span class="n">mol_i</span> <span class="o">=</span> <span class="n">tl</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="n">batch_ptr</span> <span class="o">+</span> <span class="n">i</span><span class="p">,</span> <span class="n">mask</span><span class="o">=</span><span class="n">i_ok</span><span class="p">,</span> <span class="n">other</span><span class="o">=-</span><span class="mi">1</span><span class="p">)</span>
+</span><span data-line="54">    <span class="n">xi</span> <span class="o">=</span> <span class="n">tl</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="n">pos_ptr</span> <span class="o">+</span> <span class="n">i</span> <span class="o">*</span> <span class="mi">3</span> <span class="o">+</span> <span class="mi">0</span><span class="p">,</span> <span class="n">mask</span><span class="o">=</span><span class="n">i_ok</span><span class="p">,</span> <span class="n">other</span><span class="o">=</span><span class="mf">0.0</span><span class="p">)</span>
+</span><span data-line="55">    <span class="n">yi</span> <span class="o">=</span> <span class="n">tl</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="n">pos_ptr</span> <span class="o">+</span> <span class="n">i</span> <span class="o">*</span> <span class="mi">3</span> <span class="o">+</span> <span class="mi">1</span><span class="p">,</span> <span class="n">mask</span><span class="o">=</span><span class="n">i_ok</span><span class="p">,</span> <span class="n">other</span><span class="o">=</span><span class="mf">0.0</span><span class="p">)</span>
+</span><span data-line="56">    <span class="n">zi</span> <span class="o">=</span> <span class="n">tl</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="n">pos_ptr</span> <span class="o">+</span> <span class="n">i</span> <span class="o">*</span> <span class="mi">3</span> <span class="o">+</span> <span class="mi">2</span><span class="p">,</span> <span class="n">mask</span><span class="o">=</span><span class="n">i_ok</span><span class="p">,</span> <span class="n">other</span><span class="o">=</span><span class="mf">0.0</span><span class="p">)</span>
+</span><span data-line="57">    <span class="k">if</span> <span class="n">EXCLUDE</span><span class="p">:</span>
+</span><span data-line="58">        <span class="n">excl_start</span> <span class="o">=</span> <span class="n">tl</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="n">excl_ptr</span> <span class="o">+</span> <span class="n">i</span><span class="p">,</span> <span class="n">mask</span><span class="o">=</span><span class="n">i_ok</span><span class="p">,</span> <span class="n">other</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
+</span><span data-line="59">        <span class="n">num_excl</span> <span class="o">=</span> <span class="n">tl</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="n">excl_ptr</span> <span class="o">+</span> <span class="n">i</span> <span class="o">+</span> <span class="mi">1</span><span class="p">,</span> <span class="n">mask</span><span class="o">=</span><span class="n">i_ok</span><span class="p">,</span> <span class="n">other</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span> <span class="o">-</span> <span class="n">excl_start</span>
+</span><span data-line="60">        <span class="n">max_excl</span> <span class="o">=</span> <span class="n">tl</span><span class="o">.</span><span class="n">max</span><span class="p">(</span><span class="n">num_excl</span><span class="p">)</span>
+</span><span data-line="61">
+</span><span data-line="62">    <span class="k">if</span> <span class="n">WRITE</span><span class="p">:</span>
+</span><span data-line="63">        <span class="n">start</span> <span class="o">=</span> <span class="n">tl</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="n">row_ptr</span> <span class="o">+</span> <span class="n">i</span><span class="p">,</span> <span class="n">mask</span><span class="o">=</span><span class="n">i_ok</span><span class="p">,</span> <span class="n">other</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
+</span><span data-line="64">        <span class="n">cursor</span> <span class="o">=</span> <span class="n">start</span>
+</span><span data-line="65">    <span class="k">else</span><span class="p">:</span>
+</span><span data-line="66">        <span class="n">cursor</span> <span class="o">=</span> <span class="n">tl</span><span class="o">.</span><span class="n">zeros</span><span class="p">([</span><span class="n">BLOCK_I</span><span class="p">],</span> <span class="n">dtype</span><span class="o">=</span><span class="n">tl</span><span class="o">.</span><span class="n">int32</span><span class="p">)</span>
+</span><span data-line="67">
+</span><span data-line="68">    <span class="k">for</span> <span class="n">j0</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">j_start</span><span class="p">,</span> <span class="n">j_end</span><span class="p">,</span> <span class="n">BLOCK_J</span><span class="p">):</span>
+</span><span data-line="69">        <span class="n">j</span> <span class="o">=</span> <span class="n">j0</span> <span class="o">+</span> <span class="n">tl</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">BLOCK_J</span><span class="p">)</span>
+</span><span data-line="70">        <span class="n">j_ok</span> <span class="o">=</span> <span class="n">j</span> <span class="o">&lt;</span> <span class="n">j_end</span>
+</span><span data-line="71">        <span class="n">mol_j</span> <span class="o">=</span> <span class="n">tl</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="n">batch_ptr</span> <span class="o">+</span> <span class="n">j</span><span class="p">,</span> <span class="n">mask</span><span class="o">=</span><span class="n">j_ok</span><span class="p">,</span> <span class="n">other</span><span class="o">=-</span><span class="mi">2</span><span class="p">)</span>
+</span><span data-line="72">        <span class="n">dx</span> <span class="o">=</span> <span class="n">tl</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="n">pos_ptr</span> <span class="o">+</span> <span class="n">j</span> <span class="o">*</span> <span class="mi">3</span> <span class="o">+</span> <span class="mi">0</span><span class="p">,</span> <span class="n">mask</span><span class="o">=</span><span class="n">j_ok</span><span class="p">)[</span><span class="kc">None</span><span class="p">,</span> <span class="p">:]</span> <span class="o">-</span> <span class="n">xi</span><span class="p">[:,</span> <span class="kc">None</span><span class="p">]</span>
+</span><span data-line="73">        <span class="n">dy</span> <span class="o">=</span> <span class="n">tl</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="n">pos_ptr</span> <span class="o">+</span> <span class="n">j</span> <span class="o">*</span> <span class="mi">3</span> <span class="o">+</span> <span class="mi">1</span><span class="p">,</span> <span class="n">mask</span><span class="o">=</span><span class="n">j_ok</span><span class="p">)[</span><span class="kc">None</span><span class="p">,</span> <span class="p">:]</span> <span class="o">-</span> <span class="n">yi</span><span class="p">[:,</span> <span class="kc">None</span><span class="p">]</span>
+</span><span data-line="74">        <span class="n">dz</span> <span class="o">=</span> <span class="n">tl</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="n">pos_ptr</span> <span class="o">+</span> <span class="n">j</span> <span class="o">*</span> <span class="mi">3</span> <span class="o">+</span> <span class="mi">2</span><span class="p">,</span> <span class="n">mask</span><span class="o">=</span><span class="n">j_ok</span><span class="p">)[</span><span class="kc">None</span><span class="p">,</span> <span class="p">:]</span> <span class="o">-</span> <span class="n">zi</span><span class="p">[:,</span> <span class="kc">None</span><span class="p">]</span>
+</span><span data-line="75">        <span class="k">if</span> <span class="n">PBC</span><span class="p">:</span>
+</span><span data-line="76">            <span class="n">mol</span> <span class="o">=</span> <span class="n">tl</span><span class="o">.</span><span class="n">maximum</span><span class="p">(</span><span class="n">mol_i</span><span class="p">,</span> <span class="mi">0</span><span class="p">)[:,</span> <span class="kc">None</span><span class="p">]</span>
+</span><span data-line="77">            <span class="n">dx</span><span class="p">,</span> <span class="n">dy</span><span class="p">,</span> <span class="n">dz</span> <span class="o">=</span> <span class="n">minimum_image</span><span class="p">(</span><span class="n">dx</span><span class="p">,</span> <span class="n">dy</span><span class="p">,</span> <span class="n">dz</span><span class="p">,</span> <span class="n">cell_ptr</span><span class="p">,</span> <span class="n">pbc_ptr</span><span class="p">,</span> <span class="n">mol</span><span class="p">)</span>
+</span><span data-line="78">        <span class="n">is_edge</span> <span class="o">=</span> <span class="p">(</span>
+</span><span data-line="79">            <span class="p">(</span><span class="n">mol_i</span><span class="p">[:,</span> <span class="kc">None</span><span class="p">]</span> <span class="o">==</span> <span class="n">mol_j</span><span class="p">[</span><span class="kc">None</span><span class="p">,</span> <span class="p">:])</span>
+</span><span data-line="80">            <span class="o">&amp;</span> <span class="p">(</span><span class="n">i</span><span class="p">[:,</span> <span class="kc">None</span><span class="p">]</span> <span class="o">!=</span> <span class="n">j</span><span class="p">[</span><span class="kc">None</span><span class="p">,</span> <span class="p">:])</span>
+</span><span data-line="81">            <span class="o">&amp;</span> <span class="p">(</span><span class="n">dx</span> <span class="o">*</span> <span class="n">dx</span> <span class="o">+</span> <span class="n">dy</span> <span class="o">*</span> <span class="n">dy</span> <span class="o">+</span> <span class="n">dz</span> <span class="o">*</span> <span class="n">dz</span> <span class="o">&lt;</span> <span class="n">cutoff_sq</span><span class="p">)</span>
+</span><span data-line="82">        <span class="p">)</span>
+</span><span data-line="83">        <span class="k">if</span> <span class="n">EXCLUDE</span><span class="p">:</span>
+</span><span data-line="84">            <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">max_excl</span><span class="p">):</span>
+</span><span data-line="85">                <span class="n">excluded</span> <span class="o">=</span> <span class="n">tl</span><span class="o">.</span><span class="n">load</span><span class="p">(</span>
+</span><span data-line="86">                    <span class="n">excl_col_ptr</span> <span class="o">+</span> <span class="n">excl_start</span> <span class="o">+</span> <span class="n">k</span><span class="p">,</span>
+</span><span data-line="87">                    <span class="n">mask</span><span class="o">=</span><span class="n">i_ok</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">k</span> <span class="o">&lt;</span> <span class="n">num_excl</span><span class="p">),</span>
+</span><span data-line="88">                    <span class="n">other</span><span class="o">=-</span><span class="mi">1</span><span class="p">,</span>
+</span><span data-line="89">                <span class="p">)</span>
+</span><span data-line="90">                <span class="n">is_edge</span> <span class="o">&amp;=</span> <span class="n">excluded</span><span class="p">[:,</span> <span class="kc">None</span><span class="p">]</span> <span class="o">!=</span> <span class="n">j</span><span class="p">[</span><span class="kc">None</span><span class="p">,</span> <span class="p">:]</span>
+</span><span data-line="91">        <span class="n">hits</span> <span class="o">=</span> <span class="n">is_edge</span><span class="o">.</span><span class="n">to</span><span class="p">(</span><span class="n">tl</span><span class="o">.</span><span class="n">int32</span><span class="p">)</span>
+</span><span data-line="92">        <span class="k">if</span> <span class="n">WRITE</span><span class="p">:</span>
+</span><span data-line="93">            <span class="n">slot</span> <span class="o">=</span> <span class="n">cursor</span><span class="p">[:,</span> <span class="kc">None</span><span class="p">]</span> <span class="o">+</span> <span class="n">tl</span><span class="o">.</span><span class="n">cumsum</span><span class="p">(</span><span class="n">hits</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span> <span class="o">-</span> <span class="n">hits</span>
+</span><span data-line="94">            <span class="n">cols</span> <span class="o">=</span> <span class="n">tl</span><span class="o">.</span><span class="n">broadcast_to</span><span class="p">(</span><span class="n">j</span><span class="p">[</span><span class="kc">None</span><span class="p">,</span> <span class="p">:],</span> <span class="p">[</span><span class="n">BLOCK_I</span><span class="p">,</span> <span class="n">BLOCK_J</span><span class="p">])</span>
+</span><span data-line="95">            <span class="n">tl</span><span class="o">.</span><span class="n">store</span><span class="p">(</span><span class="n">col_ptr</span> <span class="o">+</span> <span class="n">slot</span><span class="p">,</span> <span class="n">cols</span><span class="p">,</span> <span class="n">mask</span><span class="o">=</span><span class="n">is_edge</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">slot</span> <span class="o">&lt;</span> <span class="n">capacity</span><span class="p">))</span>
+</span><span data-line="96">        <span class="n">cursor</span> <span class="o">+=</span> <span class="n">tl</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">hits</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+</span><span data-line="97">
+</span><span data-line="98">    <span class="k">if</span> <span class="n">WRITE</span><span class="p">:</span>
+</span><span data-line="99">        <span class="n">tl</span><span class="o">.</span><span class="n">store</span><span class="p">(</span><span class="n">row_ptr</span> <span class="o">+</span> <span class="n">i</span><span class="p">,</span> <span class="n">tl</span><span class="o">.</span><span class="n">minimum</span><span class="p">(</span><span class="n">start</span><span class="p">,</span> <span class="n">capacity</span><span class="p">),</span> <span class="n">mask</span><span class="o">=</span><span class="n">i_ok</span><span class="p">)</span>
+</span><span data-line="100">        <span class="k">if</span> <span class="n">last</span> <span class="o">==</span> <span class="n">N</span> <span class="o">-</span> <span class="mi">1</span><span class="p">:</span>
+</span><span data-line="101">            <span class="n">total</span> <span class="o">=</span> <span class="n">tl</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="n">row_ptr</span> <span class="o">+</span> <span class="n">N</span><span class="p">)</span>
+</span><span data-line="102">            <span class="n">tl</span><span class="o">.</span><span class="n">store</span><span class="p">(</span><span class="n">num_edges_ptr</span><span class="p">,</span> <span class="n">total</span><span class="p">)</span>
+</span><span data-line="103">            <span class="n">tl</span><span class="o">.</span><span class="n">store</span><span class="p">(</span><span class="n">row_ptr</span> <span class="o">+</span> <span class="n">N</span><span class="p">,</span> <span class="n">tl</span><span class="o">.</span><span class="n">minimum</span><span class="p">(</span><span class="n">total</span><span class="p">,</span> <span class="n">capacity</span><span class="p">))</span>
+</span><span data-line="104">    <span class="k">else</span><span class="p">:</span>
+</span><span data-line="105">        <span class="n">tl</span><span class="o">.</span><span class="n">store</span><span class="p">(</span><span class="n">row_ptr</span> <span class="o">+</span> <span class="mi">1</span> <span class="o">+</span> <span class="n">i</span><span class="p">,</span> <span class="n">cursor</span><span class="p">,</span> <span class="n">mask</span><span class="o">=</span><span class="n">i_ok</span><span class="p">)</span>
+</span><span data-line="106">        <span class="k">if</span> <span class="n">pid</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+</span><span data-line="107">            <span class="n">tl</span><span class="o">.</span><span class="n">store</span><span class="p">(</span><span class="n">row_ptr</span><span class="p">,</span> <span class="mi">0</span><span class="p">)</span>
+</span><span data-line="108">
+</span><span data-line="109">
+</span><span data-line="110"><span class="nd">@triton_op</span><span class="p">(</span><span class="s2">"mlcg_kernels::radius_csr"</span><span class="p">,</span> <span class="n">mutates_args</span><span class="o">=</span><span class="p">{})</span>
+</span><span data-line="111"><span class="nd">@ensure_contiguous</span>
+</span><span data-line="112"><span class="k">def</span><span class="w"> </span><span class="nf">radius_csr</span><span class="p">(</span>
+</span><span data-line="113">    <span class="n">pos</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">,</span>
+</span><span data-line="114">    <span class="n">batch</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">,</span>
+</span><span data-line="115">    <span class="n">ptr</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">,</span>
+</span><span data-line="116">    <span class="n">cutoff</span><span class="p">:</span> <span class="nb">float</span><span class="p">,</span>
+</span><span data-line="117">    <span class="n">capacity</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span>
+</span><span data-line="118">    <span class="n">cell</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">,</span>
+</span><span data-line="119">    <span class="n">pbc</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">,</span>
+</span><span data-line="120">    <span class="n">excl_ptr</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">,</span>
+</span><span data-line="121">    <span class="n">excl_col</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">,</span>
+</span><span data-line="122"><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">List</span><span class="p">[</span><span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">]:</span>
+</span><span data-line="123"><span class="w">    </span><span class="sd">"""Radius graph as a destination CSR, without host synchronization.</span>
+</span><span data-line="124">
+</span><span data-line="125"><span class="sd">    Row ``i`` holds every ``j != i`` of the same graph with</span>
+</span><span data-line="126"><span class="sd">    ``|pos[j] - pos[i]| &lt; cutoff`` that row ``i`` of the exclusions doesn't</span>
+</span><span data-line="127"><span class="sd">    list, sorted by ``j``. Output shapes depend</span>
+</span><span data-line="128"><span class="sd">    only on ``N`` and ``capacity``, so the op is CUDA-graph capturable.</span>
+</span><span data-line="129">
+</span><span data-line="130"><span class="sd">    Parameters</span>
+</span><span data-line="131"><span class="sd">    ----------</span>
+</span><span data-line="132"><span class="sd">    pos : torch.Tensor</span>
+</span><span data-line="133"><span class="sd">        ``(N, 3)`` float32 positions.</span>
+</span><span data-line="134"><span class="sd">    batch : torch.Tensor</span>
+</span><span data-line="135"><span class="sd">        ``(N,)`` sorted graph index of each node.</span>
+</span><span data-line="136"><span class="sd">    ptr : torch.Tensor</span>
+</span><span data-line="137"><span class="sd">        ``(B + 1,)`` graph offsets, ``ptr[b] = first node of graph b``.</span>
+</span><span data-line="138"><span class="sd">    cutoff : float</span>
+</span><span data-line="139"><span class="sd">        Distance cutoff (strict).</span>
+</span><span data-line="140"><span class="sd">    capacity : int</span>
+</span><span data-line="141"><span class="sd">        Number of ``col`` slots. Edges beyond it are dropped.</span>
+</span><span data-line="142"><span class="sd">    cell, pbc : torch.Tensor</span>
+</span><span data-line="143"><span class="sd">        ``(B, 9)`` reduced cells and ``(B, 3)`` periodic flags (float) of</span>
+</span><span data-line="144"><span class="sd">        :func:`~mlcg.nn.kernels.pbc.periodic_cells`, or empty tensors for no</span>
+</span><span data-line="145"><span class="sd">        periodic boundary conditions (minimum image, see that module).</span>
+</span><span data-line="146"><span class="sd">    excl_ptr, excl_col : torch.Tensor</span>
+</span><span data-line="147"><span class="sd">        ``(N + 1,)`` and ``(X,)`` int32 CSR of the excluded neighbours of each</span>
+</span><span data-line="148"><span class="sd">        node (:func:`exclusion_csr`), or empty tensors for no exclusions.</span>
+</span><span data-line="149">
+</span><span data-line="150"><span class="sd">    Returns</span>
+</span><span data-line="151"><span class="sd">    -------</span>
+</span><span data-line="152"><span class="sd">    row_ptr : torch.Tensor</span>
+</span><span data-line="153"><span class="sd">        ``(N + 1,)`` int32 row offsets, clamped to ``capacity``.</span>
+</span><span data-line="154"><span class="sd">    col : torch.Tensor</span>
+</span><span data-line="155"><span class="sd">        ``(capacity,)`` int32 neighbour indices; ``col[row_ptr[N]:]`` is</span>
+</span><span data-line="156"><span class="sd">        uninitialized.</span>
+</span><span data-line="157"><span class="sd">    num_edges : torch.Tensor</span>
+</span><span data-line="158"><span class="sd">        ``(1,)`` int32 true number of directed edges. The lists are</span>
+</span><span data-line="159"><span class="sd">        complete iff ``num_edges &lt;= capacity``.</span>
+</span><span data-line="160"><span class="sd">    """</span>
+</span><span data-line="161">    <span class="n">N</span> <span class="o">=</span> <span class="n">pos</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
+</span><span data-line="162">    <span class="n">row_ptr</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">empty</span><span class="p">(</span><span class="n">N</span> <span class="o">+</span> <span class="mi">1</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">torch</span><span class="o">.</span><span class="n">int32</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="n">pos</span><span class="o">.</span><span class="n">device</span><span class="p">)</span>
+</span><span data-line="163">    <span class="n">col</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">empty</span><span class="p">(</span><span class="n">capacity</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">torch</span><span class="o">.</span><span class="n">int32</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="n">pos</span><span class="o">.</span><span class="n">device</span><span class="p">)</span>
+</span><span data-line="164">    <span class="n">num_edges</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">empty</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">torch</span><span class="o">.</span><span class="n">int32</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="n">pos</span><span class="o">.</span><span class="n">device</span><span class="p">)</span>
+</span><span data-line="165">    <span class="n">grid</span> <span class="o">=</span> <span class="p">(</span><span class="n">triton</span><span class="o">.</span><span class="n">cdiv</span><span class="p">(</span><span class="n">N</span><span class="p">,</span> <span class="n">BLOCK_I</span><span class="p">),)</span>
+</span><span data-line="166">    <span class="k">for</span> <span class="n">write</span> <span class="ow">in</span> <span class="p">(</span><span class="kc">False</span><span class="p">,</span> <span class="kc">True</span><span class="p">):</span>
+</span><span data-line="167">        <span class="k">if</span> <span class="n">write</span><span class="p">:</span>
+</span><span data-line="168">            <span class="n">torch</span><span class="o">.</span><span class="n">cumsum</span><span class="p">(</span><span class="n">row_ptr</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="n">out</span><span class="o">=</span><span class="n">row_ptr</span><span class="p">)</span>
+</span><span data-line="169">        <span class="n">wrap_triton</span><span class="p">(</span><span class="n">radius_csr_kernel</span><span class="p">)[</span><span class="n">grid</span><span class="p">](</span>
+</span><span data-line="170">            <span class="n">pos</span><span class="p">,</span>
+</span><span data-line="171">            <span class="n">batch</span><span class="p">,</span>
+</span><span data-line="172">            <span class="n">ptr</span><span class="p">,</span>
+</span><span data-line="173">            <span class="n">row_ptr</span><span class="p">,</span>
+</span><span data-line="174">            <span class="n">col</span><span class="p">,</span>
+</span><span data-line="175">            <span class="n">num_edges</span><span class="p">,</span>
+</span><span data-line="176">            <span class="n">cell</span><span class="p">,</span>
+</span><span data-line="177">            <span class="n">pbc</span><span class="p">,</span>
+</span><span data-line="178">            <span class="n">excl_ptr</span><span class="p">,</span>
+</span><span data-line="179">            <span class="n">excl_col</span><span class="p">,</span>
+</span><span data-line="180">            <span class="n">cutoff</span> <span class="o">*</span> <span class="n">cutoff</span><span class="p">,</span>
+</span><span data-line="181">            <span class="n">N</span><span class="p">,</span>
+</span><span data-line="182">            <span class="n">capacity</span><span class="p">,</span>
+</span><span data-line="183">            <span class="n">WRITE</span><span class="o">=</span><span class="n">write</span><span class="p">,</span>
+</span><span data-line="184">            <span class="n">PBC</span><span class="o">=</span><span class="n">cell</span><span class="o">.</span><span class="n">numel</span><span class="p">()</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">,</span>
+</span><span data-line="185">            <span class="n">EXCLUDE</span><span class="o">=</span><span class="n">excl_ptr</span><span class="o">.</span><span class="n">numel</span><span class="p">()</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">,</span>
+</span><span data-line="186">            <span class="n">BLOCK_I</span><span class="o">=</span><span class="n">BLOCK_I</span><span class="p">,</span>
+</span><span data-line="187">            <span class="n">BLOCK_J</span><span class="o">=</span><span class="n">BLOCK_J</span><span class="p">,</span>
+</span><span data-line="188">            <span class="n">num_warps</span><span class="o">=</span><span class="n">NUM_WARPS</span><span class="p">,</span>
+</span><span data-line="189">        <span class="p">)</span>
+</span><span data-line="190">    <span class="k">return</span> <span class="p">[</span><span class="n">row_ptr</span><span class="p">,</span> <span class="n">col</span><span class="p">,</span> <span class="n">num_edges</span><span class="p">]</span>
+</span><span data-line="191">
+</span><span data-line="192">
+</span><span data-line="193"><span class="nd">@radius_csr</span><span class="o">.</span><span class="n">register_kernel</span><span class="p">(</span><span class="s2">"cpu"</span><span class="p">)</span>
+</span><span data-line="194"><span class="k">def</span><span class="w"> </span><span class="nf">_</span><span class="p">(</span><span class="n">pos</span><span class="p">,</span> <span class="n">batch</span><span class="p">,</span> <span class="n">ptr</span><span class="p">,</span> <span class="n">cutoff</span><span class="p">,</span> <span class="n">capacity</span><span class="p">,</span> <span class="n">cell</span><span class="p">,</span> <span class="n">pbc</span><span class="p">,</span> <span class="n">excl_ptr</span><span class="p">,</span> <span class="n">excl_col</span><span class="p">):</span>
+</span><span data-line="195">    <span class="n">N</span> <span class="o">=</span> <span class="n">pos</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
+</span><span data-line="196">    <span class="n">graph</span> <span class="o">=</span> <span class="n">batch</span><span class="p">[:,</span> <span class="kc">None</span><span class="p">]</span><span class="o">.</span><span class="n">expand</span><span class="p">(</span><span class="n">N</span><span class="p">,</span> <span class="n">N</span><span class="p">)</span><span class="o">.</span><span class="n">reshape</span><span class="p">(</span><span class="o">-</span><span class="mi">1</span><span class="p">)</span>
+</span><span data-line="197">    <span class="n">d</span> <span class="o">=</span> <span class="p">(</span><span class="n">pos</span><span class="p">[</span><span class="kc">None</span><span class="p">,</span> <span class="p">:,</span> <span class="p">:]</span> <span class="o">-</span> <span class="n">pos</span><span class="p">[:,</span> <span class="kc">None</span><span class="p">,</span> <span class="p">:])</span><span class="o">.</span><span class="n">reshape</span><span class="p">(</span><span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="mi">3</span><span class="p">)</span>
+</span><span data-line="198">    <span class="n">d</span> <span class="o">=</span> <span class="n">minimum_image_vectors</span><span class="p">(</span><span class="n">d</span><span class="p">,</span> <span class="n">cell</span><span class="p">,</span> <span class="n">pbc</span><span class="p">,</span> <span class="n">graph</span><span class="p">)</span><span class="o">.</span><span class="n">reshape</span><span class="p">(</span><span class="n">N</span><span class="p">,</span> <span class="n">N</span><span class="p">,</span> <span class="mi">3</span><span class="p">)</span>
+</span><span data-line="199">    <span class="n">is_edge</span> <span class="o">=</span> <span class="p">(</span>
+</span><span data-line="200">        <span class="p">(</span><span class="n">batch</span><span class="p">[:,</span> <span class="kc">None</span><span class="p">]</span> <span class="o">==</span> <span class="n">batch</span><span class="p">[</span><span class="kc">None</span><span class="p">,</span> <span class="p">:])</span>
+</span><span data-line="201">        <span class="o">&amp;</span> <span class="o">~</span><span class="n">torch</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="n">N</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">torch</span><span class="o">.</span><span class="n">bool</span><span class="p">)</span>
+</span><span data-line="202">        <span class="o">&amp;</span> <span class="p">((</span><span class="n">d</span> <span class="o">*</span> <span class="n">d</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="o">-</span><span class="mi">1</span><span class="p">)</span> <span class="o">&lt;</span> <span class="n">cutoff</span> <span class="o">*</span> <span class="n">cutoff</span><span class="p">)</span>
+</span><span data-line="203">    <span class="p">)</span>
+</span><span data-line="204">    <span class="k">if</span> <span class="n">excl_ptr</span><span class="o">.</span><span class="n">numel</span><span class="p">():</span>
+</span><span data-line="205">        <span class="n">rows</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">repeat_interleave</span><span class="p">(</span><span class="n">torch</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="n">N</span><span class="p">),</span> <span class="n">excl_ptr</span><span class="o">.</span><span class="n">diff</span><span class="p">())</span>
+</span><span data-line="206">        <span class="n">is_edge</span><span class="p">[</span><span class="n">rows</span><span class="p">,</span> <span class="n">excl_col</span><span class="o">.</span><span class="n">long</span><span class="p">()]</span> <span class="o">=</span> <span class="kc">False</span>
+</span><span data-line="207">    <span class="n">cols</span> <span class="o">=</span> <span class="n">is_edge</span><span class="o">.</span><span class="n">nonzero</span><span class="p">()[:,</span> <span class="mi">1</span><span class="p">]</span><span class="o">.</span><span class="n">to</span><span class="p">(</span><span class="n">torch</span><span class="o">.</span><span class="n">int32</span><span class="p">)</span>
+</span><span data-line="208">    <span class="n">row_ptr</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="n">N</span> <span class="o">+</span> <span class="mi">1</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">torch</span><span class="o">.</span><span class="n">int32</span><span class="p">)</span>
+</span><span data-line="209">    <span class="n">row_ptr</span><span class="p">[</span><span class="mi">1</span><span class="p">:]</span> <span class="o">=</span> <span class="n">is_edge</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span><span class="o">.</span><span class="n">cumsum</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
+</span><span data-line="210">    <span class="n">col</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="n">capacity</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">torch</span><span class="o">.</span><span class="n">int32</span><span class="p">)</span>
+</span><span data-line="211">    <span class="n">kept</span> <span class="o">=</span> <span class="nb">min</span><span class="p">(</span><span class="n">capacity</span><span class="p">,</span> <span class="n">cols</span><span class="o">.</span><span class="n">numel</span><span class="p">())</span>
+</span><span data-line="212">    <span class="n">col</span><span class="p">[:</span><span class="n">kept</span><span class="p">]</span> <span class="o">=</span> <span class="n">cols</span><span class="p">[:</span><span class="n">kept</span><span class="p">]</span>
+</span><span data-line="213">    <span class="n">num_edges</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">tensor</span><span class="p">([</span><span class="n">cols</span><span class="o">.</span><span class="n">numel</span><span class="p">()],</span> <span class="n">dtype</span><span class="o">=</span><span class="n">torch</span><span class="o">.</span><span class="n">int32</span><span class="p">)</span>
+</span><span data-line="214">    <span class="k">return</span> <span class="p">[</span><span class="n">row_ptr</span><span class="o">.</span><span class="n">clamp</span><span class="p">(</span><span class="nb">max</span><span class="o">=</span><span class="n">capacity</span><span class="p">),</span> <span class="n">col</span><span class="p">,</span> <span class="n">num_edges</span><span class="p">]</span>
+</span><span data-line="215">
+</span><span data-line="216">
+</span><span data-line="217"><span class="k">def</span><span class="w"> </span><span class="nf">exclusion_csr</span><span class="p">(</span>
+</span><span data-line="218">    <span class="n">pairs</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">],</span> <span class="n">num_nodes</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">device</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">device</span>
+</span><span data-line="219"><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Tuple</span><span class="p">[</span><span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">,</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">]:</span>
+</span><span data-line="220"><span class="w">    </span><span class="sd">"""``(excl_ptr, excl_col)`` of :func:`radius_csr` from ``[2, X]``</span>
+</span><span data-line="221"><span class="sd">    unordered pairs (each excludes both directions), or empty tensors for</span>
+</span><span data-line="222"><span class="sd">    ``None``."""</span>
+</span><span data-line="223">    <span class="k">if</span> <span class="n">pairs</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+</span><span data-line="224">        <span class="n">empty</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">empty</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">torch</span><span class="o">.</span><span class="n">int32</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="n">device</span><span class="p">)</span>
+</span><span data-line="225">        <span class="k">return</span> <span class="n">empty</span><span class="p">,</span> <span class="n">empty</span>
+</span><span data-line="226">    <span class="n">row_ptr</span><span class="p">,</span> <span class="n">col</span><span class="p">,</span> <span class="n">_</span> <span class="o">=</span> <span class="n">csr_from_edge_index</span><span class="p">(</span>
+</span><span data-line="227">        <span class="n">torch</span><span class="o">.</span><span class="n">cat</span><span class="p">([</span><span class="n">pairs</span><span class="p">,</span> <span class="n">pairs</span><span class="o">.</span><span class="n">flip</span><span class="p">(</span><span class="mi">0</span><span class="p">)],</span> <span class="n">dim</span><span class="o">=</span><span class="mi">1</span><span class="p">),</span> <span class="n">num_nodes</span>
+</span><span data-line="228">    <span class="p">)</span>
+</span><span data-line="229">    <span class="k">return</span> <span class="n">row_ptr</span><span class="p">,</span> <span class="n">col</span>
+</span><span data-line="230">
+</span><span data-line="231">
+</span><span data-line="232"><span class="k">def</span><span class="w"> </span><span class="nf">max_edges</span><span class="p">(</span><span class="n">ptr</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">int</span><span class="p">:</span>
+</span><span data-line="233"><span class="w">    </span><span class="sd">"""Number of directed pairs inside the graphs, the largest edge count."""</span>
+</span><span data-line="234">    <span class="n">sizes</span> <span class="o">=</span> <span class="n">ptr</span><span class="o">.</span><span class="n">diff</span><span class="p">()</span>
+</span><span data-line="235">    <span class="k">return</span> <span class="nb">int</span><span class="p">((</span><span class="n">sizes</span> <span class="o">*</span> <span class="p">(</span><span class="n">sizes</span> <span class="o">-</span> <span class="mi">1</span><span class="p">))</span><span class="o">.</span><span class="n">sum</span><span class="p">())</span>
+</span><span data-line="236">
+</span><span data-line="237">
+<div class="viewcode-block" id="RadiusCSR">
+<a class="viewcode-back" href="../../../../../inference.html#mlcg.nn.RadiusCSR">[docs]</a>
+</span><span data-line="238"><span class="k">class</span><span class="w"> </span><span class="nc">RadiusCSR</span><span class="p">(</span><span class="n">torch</span><span class="o">.</span><span class="n">nn</span><span class="o">.</span><span class="n">Module</span><span class="p">):</span>
+</span><span data-line="239"><span class="w">    </span><span class="sd">"""Radius graph as a destination CSR, with a capacity that never drops</span>
+</span><span data-line="240"><span class="sd">    edges silently.</span>
+</span><span data-line="241">
+</span><span data-line="242"><span class="sd">    The capacity is the length of the ``col`` buffer. It is fixed between</span>
+</span><span data-line="243"><span class="sd">    reservations, so the output shapes don't depend on the positions and a</span>
+</span><span data-line="244"><span class="sd">    call needs no host sync (CUDA graphs, ``torch.compile``). It is</span>
+</span><span data-line="245"><span class="sd">    reserved (one host sync) on the first call and whenever the number of</span>
+</span><span data-line="246"><span class="sd">    nodes changes, in one of two modes:</span>
+</span><span data-line="247">
+</span><span data-line="248"><span class="sd">    - **all pairs**, if the intra-graph pairs ``sum_b n_b (n_b - 1)`` fit</span>
+</span><span data-line="249"><span class="sd">      in ``all_pairs_budget``: the capacity is all pairs. Every possible</span>
+</span><span data-line="250"><span class="sd">      edge fits, so any configuration with the same graphs (e.g. a protein</span>
+</span><span data-line="251"><span class="sd">      that folds during MD and gains edges) is exact, and no call checks</span>
+</span><span data-line="252"><span class="sd">      the count.</span>
+</span><span data-line="253"><span class="sd">    - **checked**, otherwise: the capacity is the current edge count plus</span>
+</span><span data-line="254"><span class="sd">      ``margin``, rounded up to a multiple of ``align``, capped at all</span>
+</span><span data-line="255"><span class="sd">      pairs. Every call reads the edge count (one host sync) and, if the</span>
+</span><span data-line="256"><span class="sd">      buffer overflowed, reserves a larger capacity and searches again. The</span>
+</span><span data-line="257"><span class="sd">      capacity never shrinks. The host sync rules out a CUDA graph, so</span>
+</span><span data-line="258"><span class="sd">      :func:`~mlcg.nn.flash_models.capture_cuda_graph` falls back to the</span>
+</span><span data-line="259"><span class="sd">      plain model.</span>
+</span><span data-line="260">
+</span><span data-line="261"><span class="sd">    The returned ``valid`` factor is 1, or NaN if the result can't be</span>
+</span><span data-line="262"><span class="sd">    trusted. It is multiplied into the energy, so that the energy and the</span>
+</span><span data-line="263"><span class="sd">    forces become NaN instead of silently wrong. Nothing is repaired: a</span>
+</span><span data-line="264"><span class="sd">    call reads no edge count or cell on the host. ``valid`` is NaN in two</span>
+</span><span data-line="265"><span class="sd">    cases:</span>
+</span><span data-line="266">
+</span><span data-line="267"><span class="sd">    - **Truncated lists.** Impossible in the checked mode, and in the</span>
+</span><span data-line="268"><span class="sd">      all-pairs mode as long as the graphs stay the same (any configuration</span>
+</span><span data-line="269"><span class="sd">      fits, e.g. a protein that folds). It happens only if a batch has the</span>
+</span><span data-line="270"><span class="sd">      same number of nodes as the previous call but larger graphs. Call</span>
+</span><span data-line="271"><span class="sd">      :meth:`reserve` with the new batch, or use a new instance.</span>
+</span><span data-line="272"><span class="sd">    - **Unsupported cell**: not in reduced form, or a periodic width below</span>
+</span><span data-line="273"><span class="sd">      ``2 * cutoff`` (:func:`~mlcg.nn.kernels.pbc.check_cells` raises with</span>
+</span><span data-line="274"><span class="sd">      the reason). Use a box at least ``2 * cutoff`` wide.</span>
+</span><span data-line="275">
+</span><span data-line="276"><span class="sd">    Neither case occurs in an mlcg simulation: the composition and the cell</span>
+</span><span data-line="277"><span class="sd">    are fixed during a run, and an unsupported cell raises when the model</span>
+</span><span data-line="278"><span class="sd">    is prepared. In ``mlcg_to_openmm``, ``set_box`` raises before a box</span>
+</span><span data-line="279"><span class="sd">    below ``2 * cutoff`` is used.</span>
+</span><span data-line="280">
+</span><span data-line="281"><span class="sd">    Parameters</span>
+</span><span data-line="282"><span class="sd">    ----------</span>
+</span><span data-line="283"><span class="sd">    cutoff : float</span>
+</span><span data-line="284"><span class="sd">        Distance cutoff (strict).</span>
+</span><span data-line="285"><span class="sd">    margin : float</span>
+</span><span data-line="286"><span class="sd">        Checked mode: relative headroom over the edge count at reservation,</span>
+</span><span data-line="287"><span class="sd">        so that a slowly growing edge count (e.g. folding) does not reserve</span>
+</span><span data-line="288"><span class="sd">        again at every step.</span>
+</span><span data-line="289"><span class="sd">    align : int</span>
+</span><span data-line="290"><span class="sd">        Checked mode: the capacity is rounded up to a multiple of ``align``</span>
+</span><span data-line="291"><span class="sd">        edges, so that nearby edge counts give the same buffer size.</span>
+</span><span data-line="292"><span class="sd">    all_pairs_budget : int</span>
+</span><span data-line="293"><span class="sd">        Largest number of intra-graph pairs, in edges, for which the</span>
+</span><span data-line="294"><span class="sd">        all-pairs mode is used (``1 &lt;&lt; 25``: 128 MB of int32 ``col``).</span>
+</span><span data-line="295"><span class="sd">        ``0`` forces the checked mode.</span>
+</span><span data-line="296"><span class="sd">    """</span>
+</span><span data-line="297">
+</span><span data-line="298">    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span>
+</span><span data-line="299">        <span class="bp">self</span><span class="p">,</span>
+</span><span data-line="300">        <span class="n">cutoff</span><span class="p">:</span> <span class="nb">float</span><span class="p">,</span>
+</span><span data-line="301">        <span class="n">margin</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mf">0.25</span><span class="p">,</span>
+</span><span data-line="302">        <span class="n">align</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">1024</span><span class="p">,</span>
+</span><span data-line="303">        <span class="n">all_pairs_budget</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">1</span> <span class="o">&lt;&lt;</span> <span class="mi">25</span><span class="p">,</span>
+</span><span data-line="304">    <span class="p">):</span>
+</span><span data-line="305">        <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="fm">__init__</span><span class="p">()</span>
+</span><span data-line="306">        <span class="bp">self</span><span class="o">.</span><span class="n">cutoff</span> <span class="o">=</span> <span class="n">cutoff</span>
+</span><span data-line="307">        <span class="bp">self</span><span class="o">.</span><span class="n">margin</span> <span class="o">=</span> <span class="n">margin</span>
+</span><span data-line="308">        <span class="bp">self</span><span class="o">.</span><span class="n">align</span> <span class="o">=</span> <span class="n">align</span>
+</span><span data-line="309">        <span class="bp">self</span><span class="o">.</span><span class="n">all_pairs_budget</span> <span class="o">=</span> <span class="n">all_pairs_budget</span>
+</span><span data-line="310">        <span class="bp">self</span><span class="o">.</span><span class="n">num_nodes</span> <span class="o">=</span> <span class="o">-</span><span class="mi">1</span>
+</span><span data-line="311">        <span class="bp">self</span><span class="o">.</span><span class="n">capacity</span> <span class="o">=</span> <span class="mi">0</span>
+</span><span data-line="312">        <span class="bp">self</span><span class="o">.</span><span class="n">check_every_call</span> <span class="o">=</span> <span class="kc">False</span>
+</span><span data-line="313">        <span class="bp">self</span><span class="o">.</span><span class="n">exclusions</span> <span class="o">=</span> <span class="kc">None</span>
+</span><span data-line="314">
+</span><span data-line="315">    <span class="k">def</span><span class="w"> </span><span class="nf">store_exclusions</span><span class="p">(</span>
+</span><span data-line="316">        <span class="bp">self</span><span class="p">,</span> <span class="n">pairs</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">],</span> <span class="n">num_nodes</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">0</span>
+</span><span data-line="317">    <span class="p">):</span>
+</span><span data-line="318"><span class="w">        </span><span class="sd">"""Builds the exclusion CSR of ``pairs`` once, for the following</span>
+</span><span data-line="319"><span class="sd">        calls with these pairs (fixed during a simulation); ``None`` drops</span>
+</span><span data-line="320"><span class="sd">        it."""</span>
+</span><span data-line="321">        <span class="bp">self</span><span class="o">.</span><span class="n">exclusions</span> <span class="o">=</span> <span class="p">(</span>
+</span><span data-line="322">            <span class="kc">None</span>
+</span><span data-line="323">            <span class="k">if</span> <span class="n">pairs</span> <span class="ow">is</span> <span class="kc">None</span>
+</span><span data-line="324">            <span class="k">else</span> <span class="p">(</span>
+</span><span data-line="325">                <span class="n">pairs</span><span class="o">.</span><span class="n">clone</span><span class="p">(),</span>
+</span><span data-line="326">                <span class="n">num_nodes</span><span class="p">,</span>
+</span><span data-line="327">                <span class="o">*</span><span class="n">exclusion_csr</span><span class="p">(</span><span class="n">pairs</span><span class="p">,</span> <span class="n">num_nodes</span><span class="p">,</span> <span class="n">pairs</span><span class="o">.</span><span class="n">device</span><span class="p">),</span>
+</span><span data-line="328">            <span class="p">)</span>
+</span><span data-line="329">        <span class="p">)</span>
+</span><span data-line="330">
+</span><span data-line="331">    <span class="k">def</span><span class="w"> </span><span class="nf">_exclusions</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">pairs</span><span class="p">,</span> <span class="n">num_nodes</span><span class="p">,</span> <span class="n">device</span><span class="p">):</span>
+</span><span data-line="332"><span class="w">        </span><span class="sd">"""``(excl_ptr, excl_col)`` of ``pairs`` and, if the stored CSR is</span>
+</span><span data-line="333"><span class="sd">        used, whether ``pairs`` differ from the stored ones (on the device).</span>
+</span><span data-line="334"><span class="sd">        The stored CSR is used for pairs of its shape and number of nodes,</span>
+</span><span data-line="335"><span class="sd">        otherwise the CSR is built now."""</span>
+</span><span data-line="336">        <span class="n">stored</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">exclusions</span>
+</span><span data-line="337">        <span class="k">if</span> <span class="p">(</span>
+</span><span data-line="338">            <span class="n">pairs</span> <span class="ow">is</span> <span class="kc">None</span>
+</span><span data-line="339">            <span class="ow">or</span> <span class="n">stored</span> <span class="ow">is</span> <span class="kc">None</span>
+</span><span data-line="340">            <span class="ow">or</span> <span class="n">stored</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">shape</span> <span class="o">!=</span> <span class="n">pairs</span><span class="o">.</span><span class="n">shape</span>
+</span><span data-line="341">            <span class="ow">or</span> <span class="n">stored</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span> <span class="o">!=</span> <span class="n">num_nodes</span>
+</span><span data-line="342">        <span class="p">):</span>
+</span><span data-line="343">            <span class="k">return</span> <span class="n">exclusion_csr</span><span class="p">(</span><span class="n">pairs</span><span class="p">,</span> <span class="n">num_nodes</span><span class="p">,</span> <span class="n">device</span><span class="p">),</span> <span class="kc">None</span>
+</span><span data-line="344">        <span class="k">return</span> <span class="n">stored</span><span class="p">[</span><span class="mi">2</span><span class="p">:],</span> <span class="p">(</span><span class="n">stored</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">!=</span> <span class="n">pairs</span><span class="p">)</span><span class="o">.</span><span class="n">any</span><span class="p">()</span>
+</span><span data-line="345">
+</span><span data-line="346">    <span class="nd">@torch</span><span class="o">.</span><span class="n">compiler</span><span class="o">.</span><span class="n">disable</span>
+</span><span data-line="347">    <span class="k">def</span><span class="w"> </span><span class="nf">reserve</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">pos</span><span class="p">,</span> <span class="n">batch</span><span class="p">,</span> <span class="n">ptr</span><span class="p">,</span> <span class="n">cell</span><span class="p">,</span> <span class="n">pbc</span><span class="p">,</span> <span class="n">num_edges</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
+</span><span data-line="348">        <span class="n">limit</span> <span class="o">=</span> <span class="n">max_edges</span><span class="p">(</span><span class="n">ptr</span><span class="p">)</span>
+</span><span data-line="349">        <span class="bp">self</span><span class="o">.</span><span class="n">num_nodes</span> <span class="o">=</span> <span class="n">pos</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
+</span><span data-line="350">        <span class="bp">self</span><span class="o">.</span><span class="n">check_every_call</span> <span class="o">=</span> <span class="n">limit</span> <span class="o">&gt;</span> <span class="bp">self</span><span class="o">.</span><span class="n">all_pairs_budget</span>
+</span><span data-line="351">        <span class="k">if</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">check_every_call</span><span class="p">:</span>
+</span><span data-line="352">            <span class="bp">self</span><span class="o">.</span><span class="n">capacity</span> <span class="o">=</span> <span class="nb">max</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">limit</span><span class="p">)</span>
+</span><span data-line="353">            <span class="k">return</span>
+</span><span data-line="354">        <span class="k">if</span> <span class="n">num_edges</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+</span><span data-line="355">            <span class="n">no_exclusions</span> <span class="o">=</span> <span class="n">exclusion_csr</span><span class="p">(</span><span class="kc">None</span><span class="p">,</span> <span class="n">pos</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">pos</span><span class="o">.</span><span class="n">device</span><span class="p">)</span>
+</span><span data-line="356">            <span class="n">num_edges</span> <span class="o">=</span> <span class="n">radius_csr</span><span class="p">(</span>
+</span><span data-line="357">                <span class="n">pos</span><span class="p">,</span> <span class="n">batch</span><span class="p">,</span> <span class="n">ptr</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">cutoff</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="n">cell</span><span class="p">,</span> <span class="n">pbc</span><span class="p">,</span> <span class="o">*</span><span class="n">no_exclusions</span>
+</span><span data-line="358">            <span class="p">)[</span><span class="mi">2</span><span class="p">]</span>
+</span><span data-line="359">        <span class="n">padded</span> <span class="o">=</span> <span class="n">math</span><span class="o">.</span><span class="n">ceil</span><span class="p">(</span><span class="nb">int</span><span class="p">(</span><span class="n">num_edges</span><span class="p">)</span> <span class="o">*</span> <span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="bp">self</span><span class="o">.</span><span class="n">margin</span><span class="p">)</span> <span class="o">/</span> <span class="bp">self</span><span class="o">.</span><span class="n">align</span><span class="p">)</span>
+</span><span data-line="360">        <span class="bp">self</span><span class="o">.</span><span class="n">capacity</span> <span class="o">=</span> <span class="nb">max</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="nb">min</span><span class="p">(</span><span class="n">padded</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">align</span><span class="p">,</span> <span class="n">limit</span><span class="p">))</span>
+</span><span data-line="361">
+</span><span data-line="362">    <span class="nd">@torch</span><span class="o">.</span><span class="n">compiler</span><span class="o">.</span><span class="n">disable</span>
+</span><span data-line="363">    <span class="k">def</span><span class="w"> </span><span class="nf">_grow_if_needed</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">pos</span><span class="p">,</span> <span class="n">batch</span><span class="p">,</span> <span class="n">ptr</span><span class="p">,</span> <span class="n">cell</span><span class="p">,</span> <span class="n">pbc</span><span class="p">,</span> <span class="n">num_edges</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+</span><span data-line="364">        <span class="k">if</span> <span class="nb">int</span><span class="p">(</span><span class="n">num_edges</span><span class="p">)</span> <span class="o">&lt;=</span> <span class="bp">self</span><span class="o">.</span><span class="n">capacity</span><span class="p">:</span>
+</span><span data-line="365">            <span class="k">return</span> <span class="kc">False</span>
+</span><span data-line="366">        <span class="bp">self</span><span class="o">.</span><span class="n">reserve</span><span class="p">(</span><span class="n">pos</span><span class="p">,</span> <span class="n">batch</span><span class="p">,</span> <span class="n">ptr</span><span class="p">,</span> <span class="n">cell</span><span class="p">,</span> <span class="n">pbc</span><span class="p">,</span> <span class="n">num_edges</span><span class="p">)</span>
+</span><span data-line="367">        <span class="k">return</span> <span class="kc">True</span>
+</span><span data-line="368">
+</span><span data-line="369">    <span class="k">def</span><span class="w"> </span><span class="nf">forward</span><span class="p">(</span>
+</span><span data-line="370">        <span class="bp">self</span><span class="p">,</span>
+</span><span data-line="371">        <span class="n">pos</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">,</span>
+</span><span data-line="372">        <span class="n">batch</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">,</span>
+</span><span data-line="373">        <span class="n">ptr</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">,</span>
+</span><span data-line="374">        <span class="n">cell</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">,</span>
+</span><span data-line="375">        <span class="n">pbc</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">,</span>
+</span><span data-line="376">        <span class="n">excluded_pairs</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+</span><span data-line="377">    <span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Tuple</span><span class="p">[</span><span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">,</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">,</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">]:</span>
+</span><span data-line="378"><span class="w">        </span><span class="sd">"""``cell``, ``pbc``: from :func:`~mlcg.nn.kernels.pbc.periodic_cells`</span>
+</span><span data-line="379"><span class="sd">        (empty without periodic boundary conditions). An unsupported cell</span>
+</span><span data-line="380"><span class="sd">        also makes ``valid`` NaN. ``excluded_pairs``: ``[2, X]`` unordered</span>
+</span><span data-line="381"><span class="sd">        pairs left out of the graph (the capacity is reserved without</span>
+</span><span data-line="382"><span class="sd">        them); pairs of the shape of the stored ones (:meth:`store_exclusions`)</span>
+</span><span data-line="383"><span class="sd">        but another content also make ``valid`` NaN."""</span>
+</span><span data-line="384">        <span class="k">if</span> <span class="n">pos</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">!=</span> <span class="bp">self</span><span class="o">.</span><span class="n">num_nodes</span><span class="p">:</span>
+</span><span data-line="385">            <span class="bp">self</span><span class="o">.</span><span class="n">reserve</span><span class="p">(</span><span class="n">pos</span><span class="p">,</span> <span class="n">batch</span><span class="p">,</span> <span class="n">ptr</span><span class="p">,</span> <span class="n">cell</span><span class="p">,</span> <span class="n">pbc</span><span class="p">)</span>
+</span><span data-line="386">        <span class="n">exclusions</span><span class="p">,</span> <span class="n">changed</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_exclusions</span><span class="p">(</span>
+</span><span data-line="387">            <span class="n">excluded_pairs</span><span class="p">,</span> <span class="n">pos</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">pos</span><span class="o">.</span><span class="n">device</span>
+</span><span data-line="388">        <span class="p">)</span>
+</span><span data-line="389">        <span class="n">row_ptr</span><span class="p">,</span> <span class="n">col</span><span class="p">,</span> <span class="n">num_edges</span> <span class="o">=</span> <span class="n">radius_csr</span><span class="p">(</span>
+</span><span data-line="390">            <span class="n">pos</span><span class="p">,</span> <span class="n">batch</span><span class="p">,</span> <span class="n">ptr</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">cutoff</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">capacity</span><span class="p">,</span> <span class="n">cell</span><span class="p">,</span> <span class="n">pbc</span><span class="p">,</span> <span class="o">*</span><span class="n">exclusions</span>
+</span><span data-line="391">        <span class="p">)</span>
+</span><span data-line="392">        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">check_every_call</span> <span class="ow">and</span> <span class="bp">self</span><span class="o">.</span><span class="n">_grow_if_needed</span><span class="p">(</span>
+</span><span data-line="393">            <span class="n">pos</span><span class="p">,</span> <span class="n">batch</span><span class="p">,</span> <span class="n">ptr</span><span class="p">,</span> <span class="n">cell</span><span class="p">,</span> <span class="n">pbc</span><span class="p">,</span> <span class="n">num_edges</span>
+</span><span data-line="394">        <span class="p">):</span>
+</span><span data-line="395">            <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">forward</span><span class="p">(</span><span class="n">pos</span><span class="p">,</span> <span class="n">batch</span><span class="p">,</span> <span class="n">ptr</span><span class="p">,</span> <span class="n">cell</span><span class="p">,</span> <span class="n">pbc</span><span class="p">,</span> <span class="n">excluded_pairs</span><span class="p">)</span>
+</span><span data-line="396">        <span class="n">ok</span> <span class="o">=</span> <span class="n">num_edges</span> <span class="o">&lt;=</span> <span class="bp">self</span><span class="o">.</span><span class="n">capacity</span>
+</span><span data-line="397">        <span class="k">if</span> <span class="n">changed</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+</span><span data-line="398">            <span class="n">ok</span> <span class="o">=</span> <span class="n">ok</span> <span class="o">&amp;</span> <span class="o">~</span><span class="n">changed</span>
+</span><span data-line="399">        <span class="k">if</span> <span class="n">cell</span><span class="o">.</span><span class="n">numel</span><span class="p">():</span>
+</span><span data-line="400">            <span class="n">ok</span> <span class="o">=</span> <span class="n">ok</span> <span class="o">&amp;</span> <span class="n">cell_validity</span><span class="p">(</span><span class="n">cell</span><span class="p">,</span> <span class="n">pbc</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">cutoff</span><span class="p">)</span><span class="o">.</span><span class="n">all</span><span class="p">()</span>
+</span><span data-line="401">        <span class="n">valid</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">where</span><span class="p">(</span><span class="n">ok</span><span class="p">,</span> <span class="mf">1.0</span><span class="p">,</span> <span class="nb">float</span><span class="p">(</span><span class="s2">"nan"</span><span class="p">))</span>
+</span><span data-line="402">        <span class="k">return</span> <span class="n">row_ptr</span><span class="p">,</span> <span class="n">col</span><span class="p">,</span> <span class="n">valid</span><span class="o">.</span><span class="n">to</span><span class="p">(</span><span class="n">pos</span><span class="o">.</span><span class="n">dtype</span><span class="p">)</span></div>
+
+</span></pre></div>
+        </article><button class="back-to-top" type="button">
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+    <path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8v12z"></path>
+  </svg>
+  <span>Back to top</span>
+</button><div class="navigation flex print:hidden"></div></div>
+    </div>
+  </main>
+</div>
+<footer class="sy-foot">
+  <div class="sy-foot-inner sy-container mx-auto">
+    <div class="sy-foot-reserved md:flex justify-between items-center">
+      <div class="sy-foot-copyright"><p>2026, Clementi Group</p>
+  
+  <p>
+    Made with
+    
+    <a href="https://www.sphinx-doc.org/">Sphinx</a> and
+    
+    <a href="https://shibuya.lepture.com">Shibuya theme</a>.
+  </p>
+</div>
+      <div class="sy-foot-socials"></div>
+    </div>
+  </div>
+</footer>
+      <script src="../../../../../_static/documentation_options.js?v=360bc84d"></script>
+      <script src="../../../../../_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="../../../../../_static/sphinx_highlight.js?v=6ffebe34"></script>
+      <script src="../../../../../_static/shibuya.js?v=50760d75"></script></body>
+</html>

@@ -60,6 +60,7 @@ data-aria-dark="Switch to auto color mode">
         <div class="globaltoc" data-expand-depth="0"><ul class="current">
 <li class="toctree-l1"><a class="reference internal" href="../data/index.html">Data and datasets</a><ul>
 <li class="toctree-l2"><a class="reference internal" href="../data/atom_data.html">Molecular Data Representation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../data/conventions.html">Data conventions</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../data/fixed_datasets.html">Fixed datasets</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../data/h5_datasets.html">H5 Dataset</a></li>
 </ul>
@@ -81,6 +82,7 @@ data-aria-dark="Switch to auto color mode">
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="../training.html">Training</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../inference.html">Faster inference</a></li>
 <li class="toctree-l1 current"><a class="reference internal" href="index.html">Simulations</a><ul class="current">
 <li class="toctree-l2 current"><a class="current reference internal" href="#">Langevin Simulation</a></li>
 <li class="toctree-l2"><a class="reference internal" href="overdamped.html">Overdamped Simulation</a></li>
@@ -272,14 +274,31 @@ the subroutine, if specified.</p></li>
 same interval as export_interval. The subroutine should take only the
 internal collated <cite>AtomicData</cite> and the current timestep // save_interval as
 arguments.</p></li>
-<li><p><strong>compile</strong> – If set to True, model will be compiled using torch.compile.</p></li>
-<li><p><strong>compile_mode</strong> – Specifies the compilation mode for torch.compile.
-See <a class="reference external" href="https://docs.pytorch.org/docs/stable/generated/torch.compile.html">https://docs.pytorch.org/docs/stable/generated/torch.compile.html</a>
-for more information.</p></li>
-<li><p><strong>force_compile</strong> – If set to True, compilation will be forced even for single structure
-simulations. This should be used with extreme caution since it may
-expose known issues with scatter operations and may produce invalid
-outputs or NaN gradients.</p></li>
+<li><p><strong>optimize</strong> – <p>Inference speed-ups of the model. <code class="docutils literal notranslate"><span class="pre">None</span></code> (default): the model runs
+as given. Otherwise it is passed to
+<code class="xref py py-func docutils literal notranslate"><span class="pre">optimize_for_inference()</span></code>. <code class="docutils literal notranslate"><span class="pre">&quot;auto&quot;</span></code>:
+the flash kernels and the CUDA graph, and <code class="docutils literal notranslate"><span class="pre">torch.compile</span></code> only if
+it is measured faster on this batch and GPU (costs the compile time
+plus a few seconds of timing, reported in <code class="docutils literal notranslate"><span class="pre">optimize_report</span></code>). A
+dict selects them, a missing key meaning on (e.g.
+<code class="docutils literal notranslate"><span class="pre">{&quot;compile&quot;:</span> <span class="pre">False}</span></code>):</p>
+<ul>
+<li><p><code class="docutils literal notranslate"><span class="pre">flash</span></code>: the flash kernels of every supporting module (SchNet,
+priors) and the SchNet filters tabulated, on a copy of the model;</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">compile</span></code>: <code class="docutils literal notranslate"><span class="pre">torch.compile</span></code>; a model that doesn’t compile
+raises;</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">cuda_graph</span></code>: one force evaluation (energy and autograd forces)
+is captured in a CUDA graph and replayed at every step, removing
+the per-step CPU and launch overhead that dominates small systems.
+Only positions may change between steps. Falls back to the plain
+model, with a warning, if the model cannot be captured (e.g. it
+synchronizes with the host).</p></li>
+</ul>
+</p></li>
+<li><p><strong>compile</strong> – Deprecated, use <code class="docutils literal notranslate"><span class="pre">optimize</span></code>. <code class="docutils literal notranslate"><span class="pre">True</span></code> is <code class="docutils literal notranslate"><span class="pre">torch.compile</span></code> alone,
+<code class="docutils literal notranslate"><span class="pre">optimize={&quot;flash&quot;:</span> <span class="pre">False,</span> <span class="pre">&quot;cuda_graph&quot;:</span> <span class="pre">False}</span></code>.</p></li>
+<li><p><strong>compile_mode</strong> – Deprecated, ignored.</p></li>
+<li><p><strong>force_compile</strong> – Deprecated, ignored.</p></li>
 </ul>
 </dd>
 </dl>

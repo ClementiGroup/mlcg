@@ -60,6 +60,7 @@ data-aria-dark="Switch to auto color mode">
         <div class="globaltoc" data-expand-depth="0"><ul>
 <li class="toctree-l1"><a class="reference internal" href="../../data/index.html">Data and datasets</a><ul>
 <li class="toctree-l2"><a class="reference internal" href="../../data/atom_data.html">Molecular Data Representation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../data/conventions.html">Data conventions</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../data/fixed_datasets.html">Fixed datasets</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../data/h5_datasets.html">H5 Dataset</a></li>
 </ul>
@@ -81,6 +82,7 @@ data-aria-dark="Switch to auto color mode">
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="../../training.html">Training</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../inference.html">Faster inference</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../simulation/index.html">Simulations</a><ul>
 <li class="toctree-l2"><a class="reference internal" href="../../simulation/langevin.html">Langevin Simulation</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../simulation/overdamped.html">Overdamped Simulation</a></li>
@@ -208,138 +210,204 @@ data-aria-dark="Switch to auto color mode">
 </span><span data-line="55">            <span class="n">data_point</span> <span class="o">=</span> <span class="n">AtomicData</span><span class="p">(</span>
 </span><span data-line="56">                <span class="n">pos</span><span class="o">=</span><span class="n">torch</span><span class="o">.</span><span class="n">tensor</span><span class="p">(</span><span class="n">mol</span><span class="o">.</span><span class="n">get_positions</span><span class="p">()),</span>
 </span><span data-line="57">                <span class="n">atom_types</span><span class="o">=</span><span class="n">torch</span><span class="o">.</span><span class="n">tensor</span><span class="p">(</span><span class="n">mol</span><span class="o">.</span><span class="n">get_atomic_numbers</span><span class="p">()),</span>
-</span><span data-line="58">                <span class="n">masses</span><span class="o">=</span><span class="n">input_masses</span><span class="p">(</span><span class="n">add_masses</span><span class="p">),</span>
-</span><span data-line="59">                <span class="n">cell</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-</span><span data-line="60">                <span class="n">velocities</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-</span><span data-line="61">                <span class="n">neighbor_list</span><span class="o">=</span><span class="n">nls</span><span class="p">,</span>
-</span><span data-line="62">            <span class="p">)</span>
-</span><span data-line="63">            <span class="n">initial_data_list</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">data_point</span><span class="p">)</span>
-</span><span data-line="64">
-</span><span data-line="65">        <span class="k">if</span> <span class="n">corruptor</span> <span class="o">!=</span> <span class="kc">None</span><span class="p">:</span>
-</span><span data-line="66">            <span class="c1"># corrupt a frame</span>
-</span><span data-line="67">            <span class="k">for</span> <span class="n">frame</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">5</span><span class="p">):</span>
-</span><span data-line="68">                <span class="n">corrupted_data</span><span class="p">,</span> <span class="n">corrupted_key</span> <span class="o">=</span> <span class="n">corruptor</span><span class="p">(</span><span class="n">frame</span><span class="p">,</span> <span class="n">mol</span><span class="p">)</span>
-</span><span data-line="69">                <span class="n">initial_data_list</span><span class="p">[</span><span class="n">frame</span><span class="p">][</span><span class="n">corrupted_key</span><span class="p">]</span> <span class="o">=</span> <span class="n">corrupted_data</span>
-</span><span data-line="70">        <span class="k">return</span> <span class="n">initial_data_list</span>
-</span><span data-line="71">
-</span><span data-line="72">    <span class="k">return</span> <span class="n">data_list_builder</span></div>
+</span><span data-line="58">                <span class="n">n_atoms</span><span class="o">=</span><span class="n">torch</span><span class="o">.</span><span class="n">tensor</span><span class="p">([</span><span class="nb">len</span><span class="p">(</span><span class="n">mol</span><span class="p">)],</span> <span class="n">dtype</span><span class="o">=</span><span class="n">torch</span><span class="o">.</span><span class="n">long</span><span class="p">),</span>
+</span><span data-line="59">                <span class="n">masses</span><span class="o">=</span><span class="n">input_masses</span><span class="p">(</span><span class="n">add_masses</span><span class="p">),</span>
+</span><span data-line="60">                <span class="n">cell</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+</span><span data-line="61">                <span class="n">velocities</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+</span><span data-line="62">                <span class="n">neighbor_list</span><span class="o">=</span><span class="n">nls</span><span class="p">,</span>
+</span><span data-line="63">            <span class="p">)</span>
+</span><span data-line="64">            <span class="n">initial_data_list</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">data_point</span><span class="p">)</span>
+</span><span data-line="65">
+</span><span data-line="66">        <span class="k">if</span> <span class="n">corruptor</span> <span class="o">!=</span> <span class="kc">None</span><span class="p">:</span>
+</span><span data-line="67">            <span class="c1"># corrupt a frame</span>
+</span><span data-line="68">            <span class="k">for</span> <span class="n">frame</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">5</span><span class="p">):</span>
+</span><span data-line="69">                <span class="n">corrupted_data</span><span class="p">,</span> <span class="n">corrupted_key</span> <span class="o">=</span> <span class="n">corruptor</span><span class="p">(</span><span class="n">frame</span><span class="p">,</span> <span class="n">mol</span><span class="p">)</span>
+</span><span data-line="70">                <span class="n">initial_data_list</span><span class="p">[</span><span class="n">frame</span><span class="p">][</span><span class="n">corrupted_key</span><span class="p">]</span> <span class="o">=</span> <span class="n">corrupted_data</span>
+</span><span data-line="71">        <span class="k">return</span> <span class="n">initial_data_list</span>
+</span><span data-line="72">
+</span><span data-line="73">    <span class="k">return</span> <span class="n">data_list_builder</span></div>
 
-</span><span data-line="73">
 </span><span data-line="74">
+</span><span data-line="75">
 <div class="viewcode-block" id="_ASE_prior_model">
 <a class="viewcode-back" href="../../misc/mol_utils.html#mlcg.mol_utils._ASE_prior_model">[docs]</a>
-</span><span data-line="75"><span class="k">def</span><span class="w"> </span><span class="nf">_ASE_prior_model</span><span class="p">(</span>
-</span><span data-line="76">    <span class="n">mol</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">"CH3CH2NH2"</span><span class="p">,</span> <span class="n">sum_out</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cpu"</span>
-</span><span data-line="77"><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Dict</span><span class="p">:</span>
-</span><span data-line="78"><span class="w">    </span><span class="sd">"""Wrapper that returns a simple prior-only model of</span>
-</span><span data-line="79"><span class="sd">    an ASE molecule with HarmonicBonds and HarmonicAngles</span>
-</span><span data-line="80"><span class="sd">    priors whose parameters are estimated from coordinates</span>
-</span><span data-line="81"><span class="sd">    artifically perturbed by some small Gaussian noise.</span>
-</span><span data-line="82">
-</span><span data-line="83"><span class="sd">    Parameters</span>
-</span><span data-line="84"><span class="sd">    ----------</span>
-</span><span data-line="85"><span class="sd">    mol:</span>
-</span><span data-line="86"><span class="sd">        Molecule specifying string found in ase.build.molecule</span>
-</span><span data-line="87"><span class="sd">    sum_out:</span>
-</span><span data-line="88"><span class="sd">        If True, the model constituents are wrapped within</span>
-</span><span data-line="89"><span class="sd">        a SumOut instance</span>
-</span><span data-line="90"><span class="sd">    device:</span>
-</span><span data-line="91"><span class="sd">        Device on which to place the model</span>
-</span><span data-line="92">
-</span><span data-line="93"><span class="sd">    Returns</span>
-</span><span data-line="94"><span class="sd">    -------</span>
-</span><span data-line="95"><span class="sd">    model_with_data:</span>
-</span><span data-line="96"><span class="sd">        Dictionary that contains the fitted prior-only model</span>
-</span><span data-line="97"><span class="sd">        under the key "model" and the noisey data, as a collated</span>
-</span><span data-line="98"><span class="sd">        AtomicData instance, used for fitting under the key</span>
-</span><span data-line="99"><span class="sd">        "collated_prior_data"</span>
-</span><span data-line="100"><span class="sd">    """</span>
-</span><span data-line="101">
-</span><span data-line="102">    <span class="c1"># Seeding</span>
-</span><span data-line="103">    <span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">94834</span><span class="p">)</span>
-</span><span data-line="104">
-</span><span data-line="105">    <span class="c1"># Physical units</span>
-</span><span data-line="106">    <span class="n">temperature</span> <span class="o">=</span> <span class="mi">350</span>  <span class="c1"># K</span>
-</span><span data-line="107">    <span class="c1">#:Boltzmann constan in kcal/mol/K</span>
-</span><span data-line="108">    <span class="n">kB</span> <span class="o">=</span> <span class="mf">0.0019872041</span>
-</span><span data-line="109">    <span class="n">beta</span> <span class="o">=</span> <span class="mi">1</span> <span class="o">/</span> <span class="p">(</span><span class="n">temperature</span> <span class="o">*</span> <span class="n">kB</span><span class="p">)</span>
-</span><span data-line="110">
-</span><span data-line="111">    <span class="c1"># Here we make a simple prior-only model of aluminum-fluoride</span>
-</span><span data-line="112">    <span class="c1"># mol = molecule("AlF3")</span>
-</span><span data-line="113">    <span class="c1"># Implement molecule with dihedrals</span>
-</span><span data-line="114">    <span class="n">mol</span> <span class="o">=</span> <span class="n">molecule</span><span class="p">(</span><span class="n">mol</span><span class="p">)</span>
-</span><span data-line="115">    <span class="n">test_topo</span> <span class="o">=</span> <span class="n">Topology</span><span class="o">.</span><span class="n">from_ase</span><span class="p">(</span><span class="n">mol</span><span class="p">)</span>
-</span><span data-line="116">
-</span><span data-line="117">    <span class="c1"># Add in molecule with dihedral and compute edges</span>
-</span><span data-line="118">    <span class="n">conn_mat</span> <span class="o">=</span> <span class="n">get_connectivity_matrix</span><span class="p">(</span><span class="n">test_topo</span><span class="p">)</span>
-</span><span data-line="119">    <span class="n">dihedral_paths</span> <span class="o">=</span> <span class="n">get_n_paths</span><span class="p">(</span><span class="n">conn_mat</span><span class="p">,</span> <span class="n">n</span><span class="o">=</span><span class="mi">4</span><span class="p">)</span>
-</span><span data-line="120">    <span class="n">test_topo</span><span class="o">.</span><span class="n">dihedrals_from_edge_index</span><span class="p">(</span><span class="n">dihedral_paths</span><span class="p">)</span>
-</span><span data-line="121">
-</span><span data-line="122">    <span class="n">n_atoms</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">test_topo</span><span class="o">.</span><span class="n">types</span><span class="p">)</span>
-</span><span data-line="123">    <span class="n">initial_coords</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">(</span><span class="n">mol</span><span class="o">.</span><span class="n">get_positions</span><span class="p">())</span>
-</span><span data-line="124">
-</span><span data-line="125">    <span class="n">prior_data_frames</span> <span class="o">=</span> <span class="p">[]</span>
-</span><span data-line="126">    <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">1000</span><span class="p">):</span>
-</span><span data-line="127">        <span class="n">perturbed_coords</span> <span class="o">=</span> <span class="n">initial_coords</span> <span class="o">+</span> <span class="mf">0.2</span> <span class="o">*</span> <span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">(</span>
-</span><span data-line="128">            <span class="n">initial_coords</span><span class="o">.</span><span class="n">shape</span>
-</span><span data-line="129">        <span class="p">)</span>
-</span><span data-line="130">        <span class="n">prior_data_frames</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">torch</span><span class="o">.</span><span class="n">tensor</span><span class="p">(</span><span class="n">perturbed_coords</span><span class="p">))</span>
-</span><span data-line="131">    <span class="n">prior_data_frames</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">stack</span><span class="p">(</span><span class="n">prior_data_frames</span><span class="p">,</span> <span class="n">dim</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
-</span><span data-line="132">
-</span><span data-line="133">    <span class="c1"># Set up some data with bond/angle neighborlists:</span>
-</span><span data-line="134">    <span class="n">bond_edges</span> <span class="o">=</span> <span class="n">test_topo</span><span class="o">.</span><span class="n">bonds2torch</span><span class="p">()</span>
-</span><span data-line="135">    <span class="n">angle_edges</span> <span class="o">=</span> <span class="n">test_topo</span><span class="o">.</span><span class="n">angles2torch</span><span class="p">()</span>
-</span><span data-line="136">    <span class="n">dihedral_edges</span> <span class="o">=</span> <span class="n">test_topo</span><span class="o">.</span><span class="n">dihedrals2torch</span><span class="p">()</span>
-</span><span data-line="137">
-</span><span data-line="138">    <span class="c1"># Generete some noisy data for the priors</span>
-</span><span data-line="139">    <span class="n">nls_tags</span> <span class="o">=</span> <span class="p">[</span><span class="s2">"bonds"</span><span class="p">,</span> <span class="s2">"angles"</span><span class="p">,</span> <span class="s2">"dihedrals"</span><span class="p">]</span>
-</span><span data-line="140">    <span class="n">nls_orders</span> <span class="o">=</span> <span class="p">[</span><span class="mi">2</span><span class="p">,</span> <span class="mi">3</span><span class="p">,</span> <span class="mi">4</span><span class="p">]</span>
-</span><span data-line="141">    <span class="n">nls_edges</span> <span class="o">=</span> <span class="p">[</span><span class="n">bond_edges</span><span class="p">,</span> <span class="n">angle_edges</span><span class="p">,</span> <span class="n">dihedral_edges</span><span class="p">]</span>
-</span><span data-line="142">
-</span><span data-line="143">    <span class="n">neighbor_lists</span> <span class="o">=</span> <span class="p">{</span>
-</span><span data-line="144">        <span class="n">tag</span><span class="p">:</span> <span class="n">make_neighbor_list</span><span class="p">(</span><span class="n">tag</span><span class="p">,</span> <span class="n">order</span><span class="p">,</span> <span class="n">edge_list</span><span class="p">)</span>
-</span><span data-line="145">        <span class="k">for</span> <span class="p">(</span><span class="n">tag</span><span class="p">,</span> <span class="n">order</span><span class="p">,</span> <span class="n">edge_list</span><span class="p">)</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="n">nls_tags</span><span class="p">,</span> <span class="n">nls_orders</span><span class="p">,</span> <span class="n">nls_edges</span><span class="p">)</span>
-</span><span data-line="146">    <span class="p">}</span>
-</span><span data-line="147">
-</span><span data-line="148">    <span class="n">prior_data_list</span> <span class="o">=</span> <span class="p">[]</span>
-</span><span data-line="149">    <span class="k">for</span> <span class="n">frame</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">prior_data_frames</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">]):</span>
-</span><span data-line="150">        <span class="n">data_point</span> <span class="o">=</span> <span class="n">AtomicData</span><span class="p">(</span>
-</span><span data-line="151">            <span class="n">pos</span><span class="o">=</span><span class="n">prior_data_frames</span><span class="p">[</span><span class="n">frame</span><span class="p">]</span><span class="o">.</span><span class="n">float</span><span class="p">(),</span>
-</span><span data-line="152">            <span class="n">atom_types</span><span class="o">=</span><span class="n">torch</span><span class="o">.</span><span class="n">tensor</span><span class="p">(</span><span class="n">test_topo</span><span class="o">.</span><span class="n">types</span><span class="p">),</span>
-</span><span data-line="153">            <span class="n">masses</span><span class="o">=</span><span class="n">torch</span><span class="o">.</span><span class="n">tensor</span><span class="p">(</span><span class="n">mol</span><span class="o">.</span><span class="n">get_masses</span><span class="p">())</span><span class="o">.</span><span class="n">float</span><span class="p">(),</span>
-</span><span data-line="154">            <span class="n">cell</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-</span><span data-line="155">            <span class="n">neighbor_list</span><span class="o">=</span><span class="n">neighbor_lists</span><span class="p">,</span>
-</span><span data-line="156">        <span class="p">)</span>
-</span><span data-line="157">        <span class="n">prior_data_list</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">data_point</span><span class="p">)</span>
-</span><span data-line="158">
-</span><span data-line="159">    <span class="n">collated_prior_data</span><span class="p">,</span> <span class="n">_</span><span class="p">,</span> <span class="n">_</span> <span class="o">=</span> <span class="n">collate</span><span class="p">(</span>
-</span><span data-line="160">        <span class="n">prior_data_list</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="vm">__class__</span><span class="p">,</span>
-</span><span data-line="161">        <span class="n">data_list</span><span class="o">=</span><span class="n">prior_data_list</span><span class="p">,</span>
-</span><span data-line="162">        <span class="n">increment</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
-</span><span data-line="163">        <span class="n">add_batch</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
-</span><span data-line="164">    <span class="p">)</span>
-</span><span data-line="165">    <span class="c1"># Fit the priors</span>
-</span><span data-line="166">    <span class="n">prior_cls</span> <span class="o">=</span> <span class="p">[</span><span class="n">HarmonicBonds</span><span class="p">,</span> <span class="n">HarmonicAngles</span><span class="p">,</span> <span class="n">Dihedral</span><span class="p">]</span>
-</span><span data-line="167">    <span class="n">priors</span><span class="p">,</span> <span class="n">stats</span> <span class="o">=</span> <span class="n">fit_baseline_models</span><span class="p">(</span><span class="n">collated_prior_data</span><span class="p">,</span> <span class="n">beta</span><span class="p">,</span> <span class="n">prior_cls</span><span class="p">)</span>
-</span><span data-line="168">
-</span><span data-line="169">    <span class="c1"># Construct the model</span>
-</span><span data-line="170">    <span class="n">full_model</span> <span class="o">=</span> <span class="p">{</span>
-</span><span data-line="171">        <span class="n">name</span><span class="p">:</span> <span class="n">GradientsOut</span><span class="p">(</span><span class="n">priors</span><span class="p">[</span><span class="n">name</span><span class="p">],</span> <span class="n">targets</span><span class="o">=</span><span class="p">[</span><span class="n">FORCE_KEY</span><span class="p">])</span><span class="o">.</span><span class="n">to</span><span class="p">(</span><span class="n">device</span><span class="p">)</span>
-</span><span data-line="172">        <span class="k">for</span> <span class="n">name</span> <span class="ow">in</span> <span class="n">priors</span><span class="o">.</span><span class="n">keys</span><span class="p">()</span>
-</span><span data-line="173">    <span class="p">}</span>
-</span><span data-line="174">
-</span><span data-line="175">    <span class="k">if</span> <span class="n">sum_out</span><span class="p">:</span>
-</span><span data-line="176">        <span class="n">full_model</span> <span class="o">=</span> <span class="n">SumOut</span><span class="p">(</span><span class="n">full_model</span><span class="p">)</span>
-</span><span data-line="177">
-</span><span data-line="178">    <span class="n">model_with_data</span> <span class="o">=</span> <span class="p">{</span>
-</span><span data-line="179">        <span class="s2">"model"</span><span class="p">:</span> <span class="n">full_model</span><span class="p">,</span>
-</span><span data-line="180">        <span class="s2">"collated_prior_data"</span><span class="p">:</span> <span class="n">collated_prior_data</span><span class="p">,</span>
-</span><span data-line="181">        <span class="s2">"molecule"</span><span class="p">:</span> <span class="n">mol</span><span class="p">,</span>
-</span><span data-line="182">        <span class="s2">"num_examples"</span><span class="p">:</span> <span class="nb">len</span><span class="p">(</span><span class="n">prior_data_list</span><span class="p">),</span>
-</span><span data-line="183">        <span class="s2">"neighbor_lists"</span><span class="p">:</span> <span class="n">neighbor_lists</span><span class="p">,</span>
-</span><span data-line="184">    <span class="p">}</span>
-</span><span data-line="185">    <span class="k">return</span> <span class="n">model_with_data</span></div>
+</span><span data-line="76"><span class="k">def</span><span class="w"> </span><span class="nf">_ASE_prior_model</span><span class="p">(</span>
+</span><span data-line="77">    <span class="n">mol</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">"CH3CH2NH2"</span><span class="p">,</span> <span class="n">sum_out</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cpu"</span>
+</span><span data-line="78"><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Dict</span><span class="p">:</span>
+</span><span data-line="79"><span class="w">    </span><span class="sd">"""Wrapper that returns a simple prior-only model of</span>
+</span><span data-line="80"><span class="sd">    an ASE molecule with HarmonicBonds and HarmonicAngles</span>
+</span><span data-line="81"><span class="sd">    priors whose parameters are estimated from coordinates</span>
+</span><span data-line="82"><span class="sd">    artifically perturbed by some small Gaussian noise.</span>
+</span><span data-line="83">
+</span><span data-line="84"><span class="sd">    Parameters</span>
+</span><span data-line="85"><span class="sd">    ----------</span>
+</span><span data-line="86"><span class="sd">    mol:</span>
+</span><span data-line="87"><span class="sd">        Molecule specifying string found in ase.build.molecule</span>
+</span><span data-line="88"><span class="sd">    sum_out:</span>
+</span><span data-line="89"><span class="sd">        If True, the model constituents are wrapped within</span>
+</span><span data-line="90"><span class="sd">        a SumOut instance</span>
+</span><span data-line="91"><span class="sd">    device:</span>
+</span><span data-line="92"><span class="sd">        Device on which to place the model</span>
+</span><span data-line="93">
+</span><span data-line="94"><span class="sd">    Returns</span>
+</span><span data-line="95"><span class="sd">    -------</span>
+</span><span data-line="96"><span class="sd">    model_with_data:</span>
+</span><span data-line="97"><span class="sd">        Dictionary that contains the fitted prior-only model</span>
+</span><span data-line="98"><span class="sd">        under the key "model" and the noisey data, as a collated</span>
+</span><span data-line="99"><span class="sd">        AtomicData instance, used for fitting under the key</span>
+</span><span data-line="100"><span class="sd">        "collated_prior_data"</span>
+</span><span data-line="101"><span class="sd">    """</span>
+</span><span data-line="102">
+</span><span data-line="103">    <span class="c1"># Seeding</span>
+</span><span data-line="104">    <span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">94834</span><span class="p">)</span>
+</span><span data-line="105">
+</span><span data-line="106">    <span class="c1"># Physical units</span>
+</span><span data-line="107">    <span class="n">temperature</span> <span class="o">=</span> <span class="mi">350</span>  <span class="c1"># K</span>
+</span><span data-line="108">    <span class="c1">#:Boltzmann constan in kcal/mol/K</span>
+</span><span data-line="109">    <span class="n">kB</span> <span class="o">=</span> <span class="mf">0.0019872041</span>
+</span><span data-line="110">    <span class="n">beta</span> <span class="o">=</span> <span class="mi">1</span> <span class="o">/</span> <span class="p">(</span><span class="n">temperature</span> <span class="o">*</span> <span class="n">kB</span><span class="p">)</span>
+</span><span data-line="111">
+</span><span data-line="112">    <span class="c1"># Here we make a simple prior-only model of aluminum-fluoride</span>
+</span><span data-line="113">    <span class="c1"># mol = molecule("AlF3")</span>
+</span><span data-line="114">    <span class="c1"># Implement molecule with dihedrals</span>
+</span><span data-line="115">    <span class="n">mol</span> <span class="o">=</span> <span class="n">molecule</span><span class="p">(</span><span class="n">mol</span><span class="p">)</span>
+</span><span data-line="116">    <span class="n">test_topo</span> <span class="o">=</span> <span class="n">Topology</span><span class="o">.</span><span class="n">from_ase</span><span class="p">(</span><span class="n">mol</span><span class="p">)</span>
+</span><span data-line="117">
+</span><span data-line="118">    <span class="c1"># Add in molecule with dihedral and compute edges</span>
+</span><span data-line="119">    <span class="n">conn_mat</span> <span class="o">=</span> <span class="n">get_connectivity_matrix</span><span class="p">(</span><span class="n">test_topo</span><span class="p">)</span>
+</span><span data-line="120">    <span class="n">dihedral_paths</span> <span class="o">=</span> <span class="n">get_n_paths</span><span class="p">(</span><span class="n">conn_mat</span><span class="p">,</span> <span class="n">n</span><span class="o">=</span><span class="mi">4</span><span class="p">)</span>
+</span><span data-line="121">    <span class="n">test_topo</span><span class="o">.</span><span class="n">dihedrals_from_edge_index</span><span class="p">(</span><span class="n">dihedral_paths</span><span class="p">)</span>
+</span><span data-line="122">
+</span><span data-line="123">    <span class="n">n_atoms</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">test_topo</span><span class="o">.</span><span class="n">types</span><span class="p">)</span>
+</span><span data-line="124">    <span class="n">initial_coords</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">(</span><span class="n">mol</span><span class="o">.</span><span class="n">get_positions</span><span class="p">())</span>
+</span><span data-line="125">
+</span><span data-line="126">    <span class="n">prior_data_frames</span> <span class="o">=</span> <span class="p">[]</span>
+</span><span data-line="127">    <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">1000</span><span class="p">):</span>
+</span><span data-line="128">        <span class="n">perturbed_coords</span> <span class="o">=</span> <span class="n">initial_coords</span> <span class="o">+</span> <span class="mf">0.2</span> <span class="o">*</span> <span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">(</span>
+</span><span data-line="129">            <span class="n">initial_coords</span><span class="o">.</span><span class="n">shape</span>
+</span><span data-line="130">        <span class="p">)</span>
+</span><span data-line="131">        <span class="n">prior_data_frames</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">torch</span><span class="o">.</span><span class="n">tensor</span><span class="p">(</span><span class="n">perturbed_coords</span><span class="p">))</span>
+</span><span data-line="132">    <span class="n">prior_data_frames</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">stack</span><span class="p">(</span><span class="n">prior_data_frames</span><span class="p">,</span> <span class="n">dim</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
+</span><span data-line="133">
+</span><span data-line="134">    <span class="c1"># Set up some data with bond/angle neighborlists:</span>
+</span><span data-line="135">    <span class="n">bond_edges</span> <span class="o">=</span> <span class="n">test_topo</span><span class="o">.</span><span class="n">bonds2torch</span><span class="p">()</span>
+</span><span data-line="136">    <span class="n">angle_edges</span> <span class="o">=</span> <span class="n">test_topo</span><span class="o">.</span><span class="n">angles2torch</span><span class="p">()</span>
+</span><span data-line="137">    <span class="n">dihedral_edges</span> <span class="o">=</span> <span class="n">test_topo</span><span class="o">.</span><span class="n">dihedrals2torch</span><span class="p">()</span>
+</span><span data-line="138">
+</span><span data-line="139">    <span class="c1"># Generete some noisy data for the priors</span>
+</span><span data-line="140">    <span class="n">nls_tags</span> <span class="o">=</span> <span class="p">[</span><span class="s2">"bonds"</span><span class="p">,</span> <span class="s2">"angles"</span><span class="p">,</span> <span class="s2">"dihedrals"</span><span class="p">]</span>
+</span><span data-line="141">    <span class="n">nls_orders</span> <span class="o">=</span> <span class="p">[</span><span class="mi">2</span><span class="p">,</span> <span class="mi">3</span><span class="p">,</span> <span class="mi">4</span><span class="p">]</span>
+</span><span data-line="142">    <span class="n">nls_edges</span> <span class="o">=</span> <span class="p">[</span><span class="n">bond_edges</span><span class="p">,</span> <span class="n">angle_edges</span><span class="p">,</span> <span class="n">dihedral_edges</span><span class="p">]</span>
+</span><span data-line="143">
+</span><span data-line="144">    <span class="n">neighbor_lists</span> <span class="o">=</span> <span class="p">{</span>
+</span><span data-line="145">        <span class="n">tag</span><span class="p">:</span> <span class="n">make_neighbor_list</span><span class="p">(</span><span class="n">tag</span><span class="p">,</span> <span class="n">order</span><span class="p">,</span> <span class="n">edge_list</span><span class="p">)</span>
+</span><span data-line="146">        <span class="k">for</span> <span class="p">(</span><span class="n">tag</span><span class="p">,</span> <span class="n">order</span><span class="p">,</span> <span class="n">edge_list</span><span class="p">)</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="n">nls_tags</span><span class="p">,</span> <span class="n">nls_orders</span><span class="p">,</span> <span class="n">nls_edges</span><span class="p">)</span>
+</span><span data-line="147">    <span class="p">}</span>
+</span><span data-line="148">
+</span><span data-line="149">    <span class="n">prior_data_list</span> <span class="o">=</span> <span class="p">[]</span>
+</span><span data-line="150">    <span class="k">for</span> <span class="n">frame</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">prior_data_frames</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">]):</span>
+</span><span data-line="151">        <span class="n">data_point</span> <span class="o">=</span> <span class="n">AtomicData</span><span class="p">(</span>
+</span><span data-line="152">            <span class="n">pos</span><span class="o">=</span><span class="n">prior_data_frames</span><span class="p">[</span><span class="n">frame</span><span class="p">]</span><span class="o">.</span><span class="n">float</span><span class="p">(),</span>
+</span><span data-line="153">            <span class="n">atom_types</span><span class="o">=</span><span class="n">torch</span><span class="o">.</span><span class="n">tensor</span><span class="p">(</span><span class="n">test_topo</span><span class="o">.</span><span class="n">types</span><span class="p">),</span>
+</span><span data-line="154">            <span class="n">masses</span><span class="o">=</span><span class="n">torch</span><span class="o">.</span><span class="n">tensor</span><span class="p">(</span><span class="n">mol</span><span class="o">.</span><span class="n">get_masses</span><span class="p">())</span><span class="o">.</span><span class="n">float</span><span class="p">(),</span>
+</span><span data-line="155">            <span class="n">cell</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+</span><span data-line="156">            <span class="n">neighbor_list</span><span class="o">=</span><span class="n">neighbor_lists</span><span class="p">,</span>
+</span><span data-line="157">        <span class="p">)</span>
+</span><span data-line="158">        <span class="n">prior_data_list</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">data_point</span><span class="p">)</span>
+</span><span data-line="159">
+</span><span data-line="160">    <span class="n">collated_prior_data</span><span class="p">,</span> <span class="n">_</span><span class="p">,</span> <span class="n">_</span> <span class="o">=</span> <span class="n">collate</span><span class="p">(</span>
+</span><span data-line="161">        <span class="n">prior_data_list</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="vm">__class__</span><span class="p">,</span>
+</span><span data-line="162">        <span class="n">data_list</span><span class="o">=</span><span class="n">prior_data_list</span><span class="p">,</span>
+</span><span data-line="163">        <span class="n">increment</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+</span><span data-line="164">        <span class="n">add_batch</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+</span><span data-line="165">    <span class="p">)</span>
+</span><span data-line="166">    <span class="c1"># Fit the priors</span>
+</span><span data-line="167">    <span class="n">prior_cls</span> <span class="o">=</span> <span class="p">[</span><span class="n">HarmonicBonds</span><span class="p">,</span> <span class="n">HarmonicAngles</span><span class="p">,</span> <span class="n">Dihedral</span><span class="p">]</span>
+</span><span data-line="168">    <span class="n">priors</span><span class="p">,</span> <span class="n">stats</span> <span class="o">=</span> <span class="n">fit_baseline_models</span><span class="p">(</span><span class="n">collated_prior_data</span><span class="p">,</span> <span class="n">beta</span><span class="p">,</span> <span class="n">prior_cls</span><span class="p">)</span>
+</span><span data-line="169">
+</span><span data-line="170">    <span class="c1"># Construct the model</span>
+</span><span data-line="171">    <span class="n">full_model</span> <span class="o">=</span> <span class="p">{</span>
+</span><span data-line="172">        <span class="n">name</span><span class="p">:</span> <span class="n">GradientsOut</span><span class="p">(</span><span class="n">priors</span><span class="p">[</span><span class="n">name</span><span class="p">],</span> <span class="n">targets</span><span class="o">=</span><span class="p">[</span><span class="n">FORCE_KEY</span><span class="p">])</span><span class="o">.</span><span class="n">to</span><span class="p">(</span><span class="n">device</span><span class="p">)</span>
+</span><span data-line="173">        <span class="k">for</span> <span class="n">name</span> <span class="ow">in</span> <span class="n">priors</span><span class="o">.</span><span class="n">keys</span><span class="p">()</span>
+</span><span data-line="174">    <span class="p">}</span>
+</span><span data-line="175">
+</span><span data-line="176">    <span class="k">if</span> <span class="n">sum_out</span><span class="p">:</span>
+</span><span data-line="177">        <span class="n">full_model</span> <span class="o">=</span> <span class="n">SumOut</span><span class="p">(</span><span class="n">full_model</span><span class="p">)</span>
+</span><span data-line="178">
+</span><span data-line="179">    <span class="n">model_with_data</span> <span class="o">=</span> <span class="p">{</span>
+</span><span data-line="180">        <span class="s2">"model"</span><span class="p">:</span> <span class="n">full_model</span><span class="p">,</span>
+</span><span data-line="181">        <span class="s2">"collated_prior_data"</span><span class="p">:</span> <span class="n">collated_prior_data</span><span class="p">,</span>
+</span><span data-line="182">        <span class="s2">"molecule"</span><span class="p">:</span> <span class="n">mol</span><span class="p">,</span>
+</span><span data-line="183">        <span class="s2">"num_examples"</span><span class="p">:</span> <span class="nb">len</span><span class="p">(</span><span class="n">prior_data_list</span><span class="p">),</span>
+</span><span data-line="184">        <span class="s2">"neighbor_lists"</span><span class="p">:</span> <span class="n">neighbor_lists</span><span class="p">,</span>
+</span><span data-line="185">        <span class="s2">"data_list"</span><span class="p">:</span> <span class="n">prior_data_list</span><span class="p">,</span>
+</span><span data-line="186">    <span class="p">}</span>
+</span><span data-line="187">    <span class="k">return</span> <span class="n">model_with_data</span></div>
 
+</span><span data-line="188">
+</span><span data-line="189">
+</span><span data-line="190"><span class="k">class</span><span class="w"> </span><span class="nc">MolDatabase</span><span class="p">(</span><span class="nb">object</span><span class="p">):</span>
+</span><span data-line="191"><span class="w">    </span><span class="sd">"""Container for ASE molecules for testing"""</span>
+</span><span data-line="192">
+</span><span data-line="193">    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span>
+</span><span data-line="194">        <span class="bp">self</span><span class="p">,</span>
+</span><span data-line="195">        <span class="n">mol_names</span><span class="p">:</span> <span class="n">List</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="p">[</span>
+</span><span data-line="196">            <span class="s2">"AlF3"</span><span class="p">,</span>
+</span><span data-line="197">            <span class="s2">"C2H3"</span><span class="p">,</span>
+</span><span data-line="198">            <span class="s2">"ClF"</span><span class="p">,</span>
+</span><span data-line="199">            <span class="s2">"PF3"</span><span class="p">,</span>
+</span><span data-line="200">            <span class="s2">"PH2"</span><span class="p">,</span>
+</span><span data-line="201">            <span class="s2">"CH3CN"</span><span class="p">,</span>
+</span><span data-line="202">            <span class="s2">"cyclobutene"</span><span class="p">,</span>
+</span><span data-line="203">            <span class="s2">"CH3ONO"</span><span class="p">,</span>
+</span><span data-line="204">            <span class="s2">"SiH3"</span><span class="p">,</span>
+</span><span data-line="205">            <span class="s2">"C3H6_D3h"</span><span class="p">,</span>
+</span><span data-line="206">            <span class="s2">"CO2"</span><span class="p">,</span>
+</span><span data-line="207">            <span class="s2">"NO"</span><span class="p">,</span>
+</span><span data-line="208">            <span class="s2">"trans-butane"</span><span class="p">,</span>
+</span><span data-line="209">            <span class="s2">"H2CCHCl"</span><span class="p">,</span>
+</span><span data-line="210">            <span class="s2">"LiH"</span><span class="p">,</span>
+</span><span data-line="211">            <span class="s2">"NH2"</span><span class="p">,</span>
+</span><span data-line="212">            <span class="s2">"CH"</span><span class="p">,</span>
+</span><span data-line="213">            <span class="s2">"CH2OCH2"</span><span class="p">,</span>
+</span><span data-line="214">            <span class="s2">"C6H6"</span><span class="p">,</span>
+</span><span data-line="215">            <span class="s2">"CH3CONH2"</span><span class="p">,</span>
+</span><span data-line="216">            <span class="s2">"cyclobutane"</span><span class="p">,</span>
+</span><span data-line="217">            <span class="s2">"H2CCHCN"</span><span class="p">,</span>
+</span><span data-line="218">            <span class="s2">"butadiene"</span><span class="p">,</span>
+</span><span data-line="219">            <span class="s2">"C"</span><span class="p">,</span>
+</span><span data-line="220">            <span class="s2">"H2CO"</span><span class="p">,</span>
+</span><span data-line="221">            <span class="s2">"CH3COOH"</span><span class="p">,</span>
+</span><span data-line="222">            <span class="s2">"HCF3"</span><span class="p">,</span>
+</span><span data-line="223">            <span class="s2">"CH3S"</span><span class="p">,</span>
+</span><span data-line="224">            <span class="s2">"CS2"</span><span class="p">,</span>
+</span><span data-line="225">        <span class="p">],</span>
+</span><span data-line="226">    <span class="p">):</span>
+</span><span data-line="227">        <span class="bp">self</span><span class="o">.</span><span class="n">mol_names</span> <span class="o">=</span> <span class="n">mol_names</span>
+</span><span data-line="228">        <span class="bp">self</span><span class="o">.</span><span class="n">molecules</span> <span class="o">=</span> <span class="p">[</span><span class="n">molecule</span><span class="p">(</span><span class="n">name</span><span class="p">)</span> <span class="k">for</span> <span class="n">name</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">mol_names</span><span class="p">]</span>
+</span><span data-line="229">        <span class="bp">self</span><span class="o">.</span><span class="n">mol_topos</span> <span class="o">=</span> <span class="p">[</span><span class="n">Topology</span><span class="o">.</span><span class="n">from_ase</span><span class="p">(</span><span class="n">mol</span><span class="p">)</span> <span class="k">for</span> <span class="n">mol</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">molecules</span><span class="p">]</span>
+</span><span data-line="230">        <span class="bp">self</span><span class="o">.</span><span class="n">data_list</span> <span class="o">=</span> <span class="p">[]</span>
+</span><span data-line="231">        <span class="n">data_list</span> <span class="o">=</span> <span class="p">[]</span>
+</span><span data-line="232">        <span class="k">for</span> <span class="n">mol</span><span class="p">,</span> <span class="n">topo</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">molecules</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">mol_topos</span><span class="p">):</span>
+</span><span data-line="233">            <span class="n">neighbor_list</span> <span class="o">=</span> <span class="n">topo</span><span class="o">.</span><span class="n">neighbor_list</span><span class="p">(</span><span class="s2">"fully connected"</span><span class="p">)</span>
+</span><span data-line="234">            <span class="n">data</span> <span class="o">=</span> <span class="n">AtomicData</span><span class="o">.</span><span class="n">from_points</span><span class="p">(</span>
+</span><span data-line="235">                <span class="n">pos</span><span class="o">=</span><span class="n">torch</span><span class="o">.</span><span class="n">tensor</span><span class="p">(</span><span class="n">mol</span><span class="o">.</span><span class="n">get_positions</span><span class="p">())</span><span class="o">.</span><span class="n">float</span><span class="p">(),</span>
+</span><span data-line="236">                <span class="n">atom_types</span><span class="o">=</span><span class="n">torch</span><span class="o">.</span><span class="n">tensor</span><span class="p">(</span><span class="n">mol</span><span class="o">.</span><span class="n">get_atomic_numbers</span><span class="p">()),</span>
+</span><span data-line="237">                <span class="n">neighbor_list</span><span class="o">=</span><span class="n">neighbor_list</span><span class="p">,</span>
+</span><span data-line="238">            <span class="p">)</span>
+</span><span data-line="239">            <span class="n">data_list</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">data</span><span class="p">)</span>
+</span><span data-line="240">
+</span><span data-line="241">        <span class="bp">self</span><span class="o">.</span><span class="n">collated_data</span><span class="p">,</span> <span class="n">_</span><span class="p">,</span> <span class="n">_</span> <span class="o">=</span> <span class="n">collate</span><span class="p">(</span>
+</span><span data-line="242">            <span class="n">data_list</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="vm">__class__</span><span class="p">,</span>
+</span><span data-line="243">            <span class="n">data_list</span><span class="o">=</span><span class="n">data_list</span><span class="p">,</span>
+</span><span data-line="244">            <span class="n">increment</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+</span><span data-line="245">            <span class="n">add_batch</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+</span><span data-line="246">        <span class="p">)</span>
+</span><span data-line="247">        <span class="bp">self</span><span class="o">.</span><span class="n">force_shape</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">collated_data</span><span class="o">.</span><span class="n">pos</span><span class="o">.</span><span class="n">shape</span>
+</span><span data-line="248">        <span class="bp">self</span><span class="o">.</span><span class="n">energy_shape</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">Size</span><span class="p">([</span><span class="nb">len</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">molecules</span><span class="p">)])</span>
+</span><span data-line="249">        <span class="bp">self</span><span class="o">.</span><span class="n">atomic_numbers</span> <span class="o">=</span> <span class="nb">sorted</span><span class="p">(</span>
+</span><span data-line="250">            <span class="n">torch</span><span class="o">.</span><span class="n">unique</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">collated_data</span><span class="o">.</span><span class="n">atom_types</span><span class="p">)</span><span class="o">.</span><span class="n">numpy</span><span class="p">()</span><span class="o">.</span><span class="n">tolist</span><span class="p">()</span>
+</span><span data-line="251">        <span class="p">)</span>
 </span></pre></div>
         </article><button class="back-to-top" type="button">
   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">

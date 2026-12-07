@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en" data-accent-color="plum" data-content_root="../">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Data conventions - mlcg 0.1.3 documentation</title><link rel="index" title="Index" href="../genindex.html" /><link rel="search" title="Search" href="../search.html" /><link rel="next" title="Fixed datasets" href="fixed_datasets.html" /><link rel="prev" title="Molecular Data Representation" href="atom_data.html" /><script>
+    function setColorMode(t){let e=document.documentElement;e.setAttribute("data-color-mode",t);let a=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches,s=t;"auto"===t&&(s=a?"dark":"light"),"light"===s?(e.classList.remove("dark"),e.classList.add("light")):(e.classList.remove("light"),e.classList.add("dark"))}
+    setColorMode(localStorage._theme||"auto");
+  </script><link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=31853864" />
+    <link rel="stylesheet" type="text/css" href="../_static/shibuya.css?v=2ceb65ce" />
+    <link rel="stylesheet" type="text/css" href="../_static/sphinx_autodoc_typehints.css?v=057ac668" />
+    <link media="print" rel="stylesheet" type="text/css" href="../_static/print.css?v=20ff2c19" />
+    <link rel="stylesheet" type="text/css" href="../_static/custom.css" />
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  --sy-f-text: "Inter", var(--sy-f-sys), var(--sy-f-cjk), sans-serif;
+  --sy-f-heading: "Inter", var(--sy-f-sys), var(--sy-f-cjk), sans-serif;
+}
+</style>
+    
+  <meta property="og:type" content="website"/><meta property="og:title" content="Data conventions"/>
+    <meta name="twitter:card" content="summary"/>
+  </head>
+<body><div class="sy-head">
+  <div class="sy-head-blur"></div>
+  <div class="sy-head-inner sy-container mx-auto">
+    <a class="sy-head-brand" href="../index.html">
+      
+      
+      <strong>mlcg</strong>
+    </a>
+    <div class="sy-head-nav" id="head-nav">
+      <nav class="sy-head-links"></nav>
+      <div class="sy-head-extra flex items-center print:hidden"><form class="searchbox flex items-center" action="../search.html" method="get">
+  <input type="text" name="q" placeholder="Search" />
+  <kbd>/</kbd>
+</form><div class="sy-head-socials"></div></div>
+    </div>
+    <div class="sy-head-actions flex items-center shrink-0 print:hidden"><button class="js-theme theme-switch flex items-center"
+data-aria-auto="Switch to light color mode"
+data-aria-light="Switch to dark color mode"
+data-aria-dark="Switch to auto color mode">
+<i class="i-lucide theme-icon"></i>
+</button><button class="md:hidden flex items-center js-menu" aria-label="Menu" type="button" aria-controls="head-nav" aria-expanded="false">
+        <div class="hamburger">
+          <span class="hamburger_1"></span>
+          <span class="hamburger_2"></span>
+          <span class="hamburger_3"></span>
+        </div>
+      </button>
+    </div>
+  </div>
+</div>
+<div class="sy-page sy-container flex mx-auto">
+  <aside id="lside" class="sy-lside md:w-72 md:shrink-0 print:hidden">
+    <div class="sy-lside-inner md:sticky">
+      <div class="sy-scrollbar p-6">
+        <div class="globaltoc" data-expand-depth="0"><ul class="current">
+<li class="toctree-l1 current"><a class="reference internal" href="index.html">Data and datasets</a><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="atom_data.html">Molecular Data Representation</a></li>
+<li class="toctree-l2 current"><a class="current reference internal" href="#">Data conventions</a></li>
+<li class="toctree-l2"><a class="reference internal" href="fixed_datasets.html">Fixed datasets</a></li>
+<li class="toctree-l2"><a class="reference internal" href="h5_datasets.html">H5 Dataset</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../geometry/index.html">Geometry and Neighbor lists</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../geometry/internal_coordinates.html">Internal Coordinate Functions</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../geometry/neighbor_list.html">Neighbor Lists</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../geometry/topology.html">Topology Utilities</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../geometry/statistics.html">Statistics Utilities</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../models/index.html">Model utilities</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../models/priors.html">Priors</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../models/cutoffs.html">Cutoff Functions</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../models/rbfs.html">Radial Basis Functions</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../models/mlip.html">MLIPs</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../models/wrappers.html">Gradient/sum wrappers</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../models/losses.html">Loss Functions</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../training.html">Training</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../inference.html">Faster inference</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../simulation/index.html">Simulations</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../simulation/langevin.html">Langevin Simulation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../simulation/overdamped.html">Overdamped Simulation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../simulation/parallel_tempering.html">Parallel Tempering Simulation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../simulation/utils.html">Simulation utilities</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../misc/index.html">Miscellaneous utilities</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../misc/coarse_graining.html">Coarse Graining</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../misc/utils.html">General utilities</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../misc/mol_utils.html">Molecular utilities</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../dev/index.html">Developer Documentation</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../dev/doc.html">Documentation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../dev/doc.html#dependencies">Dependencies</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../dev/doc.html#how-to-build">How to build</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../dev/doc.html#how-to-update-the-online-documentation">How to update the online documentation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../dev/tests.html">Tests</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../examples.html">Examples</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../bibliography.html">Bibliography</a></li>
+</ul>
+
+        </div>
+      </div>
+    </div>
+  </aside>
+  <div class="lside-overlay js-menu" role="button" aria-label="Close left sidebar" aria-controls="lside" aria-expanded="false"></div>
+  <aside id="rside" class="sy-rside pb-3 w-64 shrink-0 order-last">
+    <button class="rside-close js-menu xl:hidden" aria-label="Close Table of Contents" type="button" aria-controls="rside" aria-expanded="false">
+      <i class="i-lucide close"></i>
+    </button>
+    <div class="sy-scrollbar sy-rside-inner px-6 xl:top-16 xl:sticky xl:pl-0 pt-6 pb-4"><div class="localtoc"><h3>On this page</h3><ul>
+<li><a class="reference internal" href="#fields">Fields</a></li>
+<li><a class="reference internal" href="#periodic-cells">Periodic cells</a><ul>
+<li><a class="reference internal" href="#range-of-the-interactions">Range of the interactions</a></li>
+</ul>
+</li>
+</ul>
+</div><div id="ethical-ad-placement" data-ea-publisher="readthedocs"></div></div>
+  </aside>
+  <div class="rside-overlay js-menu" role="button" aria-label="Close Table of Contents" aria-controls="rside" aria-expanded="false"></div>
+  <main class="sy-main w-full max-sm:max-w-full print:pt-6">
+<div class="sy-breadcrumbs" role="navigation">
+  <div class="sy-breadcrumbs-inner flex items-center">
+    <div class="md:hidden mr-3">
+      <button class="js-menu" aria-label="Menu" type="button" aria-controls="lside" aria-expanded="false">
+        <i class="i-lucide menu"></i>
+      </button>
+    </div>
+    <ol class="flex-1" itemscope itemtype="https://schema.org/BreadcrumbList"><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <a itemprop="item" href="../index.html"><span itemprop="name">mlcg</span></a>
+        <span>/</span>
+        <meta itemprop="position" content="1" />
+      </li><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <a itemprop="item" href="index.html"><span itemprop="name">Data and datasets</span></a>
+        <span>/</span>
+        <meta itemprop="position" content="2" />
+      </li><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <strong itemprop="name">Data conventions</strong>
+        <meta itemprop="position" content="3" />
+      </li></ol>
+    <div class="xl:hidden ml-1">
+      <button class="js-menu" aria-label="Show table of contents" type="button" aria-controls="rside"
+        aria-expanded="false">
+        <i class="i-lucide outdent"></i>
+      </button>
+    </div>
+  </div>
+</div><div class="flex flex-col break-words justify-between">
+      <div class="relative min-w-0 max-w-6xl px-6 pb-6 pt-8 xl:px-12">
+  <article class="yue" role="main">
+          <section id="data-conventions">
+<h1>Data conventions<a class="headerlink" href="#data-conventions" title="Link to this heading">#</a></h1>
+<p>Every model in <code class="docutils literal notranslate"><span class="pre">mlcg</span></code> reads its input from an
+<a class="reference internal" href="atom_data.html#mlcg.data.atomic_data.AtomicData" title="mlcg.data.atomic_data.AtomicData"><code class="xref py py-class docutils literal notranslate"><span class="pre">AtomicData</span></code></a> object. This page lists the
+fields a model uses, their shapes and the conventions they follow.</p>
+<div class="admonition warning">
+<p class="admonition-title">Warning</p>
+<p><code class="docutils literal notranslate"><span class="pre">mlcg</span></code> does not verify that the input follows these conventions. In
+particular, it can’t tell a cell given in the wrong layout (lattice
+vectors as columns instead of rows) from a valid one in general. The
+user is responsible for providing data in the layout described here.
+The representation of cells may change in future versions, for example
+to support other cell types: check this page when updating <code class="docutils literal notranslate"><span class="pre">mlcg</span></code>.</p>
+</div>
+<section id="fields">
+<h2>Fields<a class="headerlink" href="#fields" title="Link to this heading">#</a></h2>
+<p>A batch of <code class="docutils literal notranslate"><span class="pre">B</span></code> structures with <code class="docutils literal notranslate"><span class="pre">N</span></code> beads (atoms) in total:</p>
+<div class="table-wrapper colwidths-given docutils container">
+<table class="docutils align-default">
+<colgroup>
+<col style="width: 18.0%" />
+<col style="width: 18.0%" />
+<col style="width: 64.0%" />
+</colgroup>
+<thead>
+<tr class="row-odd"><th class="head"><p>field</p></th>
+<th class="head"><p>shape, dtype</p></th>
+<th class="head"><p>meaning</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">pos</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">[N,</span> <span class="pre">3]</span></code> float</p></td>
+<td><p>Cartesian positions, in the length unit the model was trained with.
+Cells and cutoffs use the same unit.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">atom_types</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">[N]</span></code> int</p></td>
+<td><p>Atomic number, or the bead type of the coarse-grained mapping.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">batch</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">[N]</span></code> int</p></td>
+<td><p>Index of the structure each bead belongs to, from <code class="docutils literal notranslate"><span class="pre">0</span></code> to
+<code class="docutils literal notranslate"><span class="pre">B</span> <span class="pre">-</span> <span class="pre">1</span></code>, sorted: the beads of a structure are contiguous.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">ptr</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">[B</span> <span class="pre">+</span> <span class="pre">1]</span></code> int</p></td>
+<td><p>Offsets of the structures: the beads of structure <code class="docutils literal notranslate"><span class="pre">b</span></code> are
+<code class="docutils literal notranslate"><span class="pre">ptr[b]:ptr[b</span> <span class="pre">+</span> <span class="pre">1]</span></code>.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">cell</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">[B,</span> <span class="pre">3,</span> <span class="pre">3]</span></code> float, optional</p></td>
+<td><p>Unit cell of each structure, <strong>lattice vectors as rows</strong> (see below).</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">pbc</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">[B,</span> <span class="pre">3]</span></code> bool, optional</p></td>
+<td><p>Whether each structure is periodic along each lattice vector.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">neighbor_list</span></code></p></td>
+<td><p>dict, optional</p></td>
+<td><p>Precomputed neighbour lists, see
+<a class="reference internal" href="../geometry/neighbor_list.html#mlcg.neighbor_list.neighbor_list.make_neighbor_list" title="mlcg.neighbor_list.neighbor_list.make_neighbor_list"><code class="xref py py-func docutils literal notranslate"><span class="pre">make_neighbor_list()</span></code></a>.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">out</span></code></p></td>
+<td><p>dict</p></td>
+<td><p>Filled by the models with their predictions (energies, forces).</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">batch</span></code> and <code class="docutils literal notranslate"><span class="pre">ptr</span></code> are created when structures are collated into a
+batch (for example by a PyTorch Geometric <code class="docutils literal notranslate"><span class="pre">DataLoader</span></code> or by a
+simulation). Structures in a batch never interact: no network or prior term
+connects beads of different structures.</p>
+</section>
+<section id="periodic-cells">
+<h2>Periodic cells<a class="headerlink" href="#periodic-cells" title="Link to this heading">#</a></h2>
+<p>The rows of <code class="docutils literal notranslate"><span class="pre">cell[s]</span></code> are the lattice vectors <code class="docutils literal notranslate"><span class="pre">a</span></code>, <code class="docutils literal notranslate"><span class="pre">b</span></code>, <code class="docutils literal notranslate"><span class="pre">c</span></code> of
+structure <code class="docutils literal notranslate"><span class="pre">s</span></code>:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span data-line="1"><span class="n">cell</span><span class="p">[</span><span class="n">s</span><span class="p">]</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">stack</span><span class="p">([</span><span class="n">a</span><span class="p">,</span> <span class="n">b</span><span class="p">,</span> <span class="n">c</span><span class="p">])</span>  <span class="c1"># a = cell[s, 0], b = cell[s, 1], c = cell[s, 2]</span>
+</span></pre></div>
+</div>
+<p>A periodic image of a bead is its position plus <code class="docutils literal notranslate"><span class="pre">n</span> <span class="pre">&#64;</span> <span class="pre">cell[s]</span></code> for an
+integer vector <code class="docutils literal notranslate"><span class="pre">n</span></code>. This is the layout of ASE (<code class="docutils literal notranslate"><span class="pre">Atoms.get_cell()</span></code>),
+OpenMM (<code class="docutils literal notranslate"><span class="pre">getPeriodicBoxVectors()</span></code>, after conversion to the model’s unit)
+and MDTraj (<code class="docutils literal notranslate"><span class="pre">unitcell_vectors</span></code>, also after unit conversion). A cell
+stored with the lattice vectors as columns must be transposed. For an
+orthorhombic (diagonal) box both layouts are the same.</p>
+<section id="range-of-the-interactions">
+<h3>Range of the interactions<a class="headerlink" href="#range-of-the-interactions" title="Link to this heading">#</a></h3>
+<ul class="simple">
+<li><p>The standard neighbour search (<code class="xref py py-mod docutils literal notranslate"><span class="pre">mlcg.neighbor_list</span></code>) includes every
+periodic image within the cutoff.</p></li>
+<li><p>The fast inference path (flash models with filter tables, see
+<code class="xref py py-func docutils literal notranslate"><span class="pre">optimize_for_inference()</span></code>) uses the
+<strong>minimum image</strong> convention: each bead interacts with at most one image
+of every other bead. This is exact only if every periodic width of the
+cell is at least <strong>twice the cutoff</strong>. That path also requires the cell
+in the reduced form used by OpenMM: <code class="docutils literal notranslate"><span class="pre">a</span> <span class="pre">=</span> <span class="pre">(a_x,</span> <span class="pre">0,</span> <span class="pre">0)</span></code>,
+<code class="docutils literal notranslate"><span class="pre">b</span> <span class="pre">=</span> <span class="pre">(b_x,</span> <span class="pre">b_y,</span> <span class="pre">0)</span></code> and <code class="docutils literal notranslate"><span class="pre">c</span> <span class="pre">=</span> <span class="pre">(c_x,</span> <span class="pre">c_y,</span> <span class="pre">c_z)</span></code>, with
+<code class="docutils literal notranslate"><span class="pre">|b_x|</span> <span class="pre">&lt;=</span> <span class="pre">a_x</span> <span class="pre">/</span> <span class="pre">2</span></code>, <code class="docutils literal notranslate"><span class="pre">|c_x|</span> <span class="pre">&lt;=</span> <span class="pre">a_x</span> <span class="pre">/</span> <span class="pre">2</span></code> and <code class="docutils literal notranslate"><span class="pre">|c_y|</span> <span class="pre">&lt;=</span> <span class="pre">b_y</span> <span class="pre">/</span> <span class="pre">2</span></code>.
+An unsupported cell raises <code class="docutils literal notranslate"><span class="pre">ValueError</span></code> when the model is prepared, and
+a cell that becomes unsupported during a run (for example a box shrunk
+by a barostat) makes the energy NaN.</p></li>
+</ul>
+<p>These checks exist to protect the fast path from wrong results. They are
+not a validation of the cell layout: see the warning above.</p>
+</section>
+</section>
+</section>
+
+        </article><button class="back-to-top" type="button">
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+    <path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8v12z"></path>
+  </svg>
+  <span>Back to top</span>
+</button><div class="navigation flex print:hidden"><div class="navigation-prev">
+    <a href="atom_data.html">
+      <i class="i-lucide chevron-left"></i>
+      <div class="page-info">
+        <span>Previous</span><div class="title">Molecular Data Representation</div></div>
+    </a>
+  </div><div class="navigation-next">
+    <a href="fixed_datasets.html">
+      <div class="page-info">
+        <span>Next</span>
+        <div class="title">Fixed datasets</div>
+      </div>
+      <i class="i-lucide chevron-right"></i>
+    </a>
+  </div></div></div>
+    </div>
+  </main>
+</div>
+<footer class="sy-foot">
+  <div class="sy-foot-inner sy-container mx-auto">
+    <div class="sy-foot-reserved md:flex justify-between items-center">
+      <div class="sy-foot-copyright"><p>2026, Clementi Group</p>
+  
+  <p>
+    Made with
+    
+    <a href="https://www.sphinx-doc.org/">Sphinx</a> and
+    
+    <a href="https://shibuya.lepture.com">Shibuya theme</a>.
+  </p>
+</div>
+      <div class="sy-foot-socials"></div>
+    </div>
+  </div>
+</footer>
+      <script src="../_static/documentation_options.js?v=360bc84d"></script>
+      <script src="../_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
+      <script src="../_static/shibuya.js?v=50760d75"></script></body>
+</html>

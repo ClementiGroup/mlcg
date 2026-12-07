@@ -60,6 +60,7 @@ data-aria-dark="Switch to auto color mode">
         <div class="globaltoc" data-expand-depth="0"><ul>
 <li class="toctree-l1"><a class="reference internal" href="../../data/index.html">Data and datasets</a><ul>
 <li class="toctree-l2"><a class="reference internal" href="../../data/atom_data.html">Molecular Data Representation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../data/conventions.html">Data conventions</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../data/fixed_datasets.html">Fixed datasets</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../data/h5_datasets.html">H5 Dataset</a></li>
 </ul>
@@ -81,6 +82,7 @@ data-aria-dark="Switch to auto color mode">
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="../../training.html">Training</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../inference.html">Faster inference</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../simulation/index.html">Simulations</a><ul>
 <li class="toctree-l2"><a class="reference internal" href="../../simulation/langevin.html">Langevin Simulation</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../simulation/overdamped.html">Overdamped Simulation</a></li>
@@ -222,244 +224,262 @@ data-aria-dark="Switch to auto color mode">
 
 </span><span data-line="69">
 </span><span data-line="70">
-</span><span data-line="71"><span class="k">class</span><span class="w"> </span><span class="nc">DownloadProgressBar</span><span class="p">(</span><span class="n">tqdm</span><span class="p">):</span>
-</span><span data-line="72"><span class="w">    </span><span class="sd">"""Tqdm progress for downloads"""</span>
-</span><span data-line="73">
-</span><span data-line="74">    <span class="k">def</span><span class="w"> </span><span class="nf">update_to</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">b</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">bsize</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">tsize</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
-</span><span data-line="75">        <span class="k">if</span> <span class="n">tsize</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
-</span><span data-line="76">            <span class="bp">self</span><span class="o">.</span><span class="n">total</span> <span class="o">=</span> <span class="n">tsize</span>
-</span><span data-line="77">        <span class="bp">self</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="n">b</span> <span class="o">*</span> <span class="n">bsize</span> <span class="o">-</span> <span class="bp">self</span><span class="o">.</span><span class="n">n</span><span class="p">)</span>
-</span><span data-line="78">
-</span><span data-line="79">
+</span><span data-line="71"><span class="k">def</span><span class="w"> </span><span class="nf">sum_per_graph</span><span class="p">(</span>
+</span><span data-line="72">    <span class="n">values</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">,</span>
+</span><span data-line="73">    <span class="n">batch</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">,</span>
+</span><span data-line="74">    <span class="n">num_graphs</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span>
+</span><span data-line="75">    <span class="n">partial_sums</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">1024</span><span class="p">,</span>
+</span><span data-line="76"><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">:</span>
+</span><span data-line="77"><span class="w">    </span><span class="sd">"""Sum of ``values`` per graph (``batch``: the graph of each value), for</span>
+</span><span data-line="78"><span class="sd">    many values per graph, e.g. all pairs of a structure. The values are</span>
+</span><span data-line="79"><span class="sd">    added in float64 into ``partial_sums`` partial sums per graph. A single</span>
+</span><span data-line="80"><span class="sd">    float32 total rounds most terms away once it is large, and on a GPU</span>
+</span><span data-line="81"><span class="sd">    the adds to its one address queue up."""</span>
+</span><span data-line="82">    <span class="n">index</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="n">values</span><span class="o">.</span><span class="n">numel</span><span class="p">(),</span> <span class="n">device</span><span class="o">=</span><span class="n">values</span><span class="o">.</span><span class="n">device</span><span class="p">)</span>
+</span><span data-line="83">    <span class="n">index</span> <span class="o">=</span> <span class="n">index</span><span class="o">.</span><span class="n">remainder_</span><span class="p">(</span><span class="n">partial_sums</span><span class="p">)</span><span class="o">.</span><span class="n">add_</span><span class="p">(</span><span class="n">batch</span><span class="p">,</span> <span class="n">alpha</span><span class="o">=</span><span class="n">partial_sums</span><span class="p">)</span>
+</span><span data-line="84">    <span class="n">partial</span> <span class="o">=</span> <span class="n">values</span><span class="o">.</span><span class="n">new_zeros</span><span class="p">(</span><span class="n">num_graphs</span> <span class="o">*</span> <span class="n">partial_sums</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">torch</span><span class="o">.</span><span class="n">float64</span><span class="p">)</span>
+</span><span data-line="85">    <span class="n">partial</span><span class="o">.</span><span class="n">index_add_</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">index</span><span class="p">,</span> <span class="n">values</span><span class="o">.</span><span class="n">double</span><span class="p">())</span>
+</span><span data-line="86">    <span class="k">return</span> <span class="n">partial</span><span class="o">.</span><span class="n">view</span><span class="p">(</span><span class="n">num_graphs</span><span class="p">,</span> <span class="n">partial_sums</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span><span class="o">.</span><span class="n">to</span><span class="p">(</span><span class="n">values</span><span class="o">.</span><span class="n">dtype</span><span class="p">)</span>
+</span><span data-line="87">
+</span><span data-line="88">
+</span><span data-line="89"><span class="k">class</span><span class="w"> </span><span class="nc">DownloadProgressBar</span><span class="p">(</span><span class="n">tqdm</span><span class="p">):</span>
+</span><span data-line="90"><span class="w">    </span><span class="sd">"""Tqdm progress for downloads"""</span>
+</span><span data-line="91">
+</span><span data-line="92">    <span class="k">def</span><span class="w"> </span><span class="nf">update_to</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">b</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">bsize</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">tsize</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
+</span><span data-line="93">        <span class="k">if</span> <span class="n">tsize</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+</span><span data-line="94">            <span class="bp">self</span><span class="o">.</span><span class="n">total</span> <span class="o">=</span> <span class="n">tsize</span>
+</span><span data-line="95">        <span class="bp">self</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="n">b</span> <span class="o">*</span> <span class="n">bsize</span> <span class="o">-</span> <span class="bp">self</span><span class="o">.</span><span class="n">n</span><span class="p">)</span>
+</span><span data-line="96">
+</span><span data-line="97">
 <div class="viewcode-block" id="download_url">
 <a class="viewcode-back" href="../../misc/utils.html#mlcg.utils.download_url">[docs]</a>
-</span><span data-line="80"><span class="k">def</span><span class="w"> </span><span class="nf">download_url</span><span class="p">(</span><span class="n">url</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">folder</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">log</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span><span class="p">):</span>
-</span><span data-line="81"><span class="w">    </span><span class="sa">r</span><span class="sd">"""Downloads the content of an URL to a specific folder.</span>
-</span><span data-line="82">
-</span><span data-line="83"><span class="sd">    Args:</span>
-</span><span data-line="84"><span class="sd">        url (string): The url.</span>
-</span><span data-line="85"><span class="sd">        folder (string): The folder.</span>
-</span><span data-line="86"><span class="sd">        log (bool, optional): If :obj:`False`, will not print anything to the</span>
-</span><span data-line="87"><span class="sd">            console. (default: :obj:`True`)</span>
-</span><span data-line="88">
-</span><span data-line="89"><span class="sd">    Adtapted from torch_geometric.data.download.py</span>
-</span><span data-line="90"><span class="sd">    """</span>
-</span><span data-line="91">    <span class="kn">import</span><span class="w"> </span><span class="nn">os.path</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">osp</span>
-</span><span data-line="92">
-</span><span data-line="93">    <span class="n">filename</span> <span class="o">=</span> <span class="n">url</span><span class="o">.</span><span class="n">rpartition</span><span class="p">(</span><span class="s2">"/"</span><span class="p">)[</span><span class="mi">2</span><span class="p">]</span><span class="o">.</span><span class="n">split</span><span class="p">(</span><span class="s2">"?"</span><span class="p">)[</span><span class="mi">0</span><span class="p">]</span>
-</span><span data-line="94">    <span class="n">path</span> <span class="o">=</span> <span class="n">osp</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">folder</span><span class="p">,</span> <span class="n">filename</span><span class="p">)</span>
-</span><span data-line="95">
-</span><span data-line="96">    <span class="k">if</span> <span class="n">osp</span><span class="o">.</span><span class="n">exists</span><span class="p">(</span><span class="n">path</span><span class="p">):</span>  <span class="c1"># pragma: no cover</span>
-</span><span data-line="97">        <span class="k">if</span> <span class="n">log</span><span class="p">:</span>
-</span><span data-line="98">            <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Using existing file </span><span class="si">{</span><span class="n">filename</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span> <span class="n">file</span><span class="o">=</span><span class="n">sys</span><span class="o">.</span><span class="n">stderr</span><span class="p">)</span>
-</span><span data-line="99">        <span class="k">return</span> <span class="n">path</span>
+</span><span data-line="98"><span class="k">def</span><span class="w"> </span><span class="nf">download_url</span><span class="p">(</span><span class="n">url</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">folder</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">log</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span><span class="p">):</span>
+</span><span data-line="99"><span class="w">    </span><span class="sa">r</span><span class="sd">"""Downloads the content of an URL to a specific folder.</span>
 </span><span data-line="100">
-</span><span data-line="101">    <span class="k">if</span> <span class="n">log</span><span class="p">:</span>
-</span><span data-line="102">        <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Downloading </span><span class="si">{</span><span class="n">url</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span> <span class="n">file</span><span class="o">=</span><span class="n">sys</span><span class="o">.</span><span class="n">stderr</span><span class="p">)</span>
-</span><span data-line="103">
-</span><span data-line="104">    <span class="n">makedirs</span><span class="p">(</span><span class="n">folder</span><span class="p">)</span>
-</span><span data-line="105">
-</span><span data-line="106">    <span class="n">response</span> <span class="o">=</span> <span class="n">requests</span><span class="o">.</span><span class="n">head</span><span class="p">(</span><span class="n">url</span><span class="p">)</span>
-</span><span data-line="107">    <span class="n">total_size</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">response</span><span class="o">.</span><span class="n">headers</span><span class="p">[</span><span class="s2">"content-length"</span><span class="p">])</span>
-</span><span data-line="108">    <span class="k">with</span> <span class="n">DownloadProgressBar</span><span class="p">(</span>
-</span><span data-line="109">        <span class="n">unit</span><span class="o">=</span><span class="s2">"B"</span><span class="p">,</span>
-</span><span data-line="110">        <span class="n">total</span><span class="o">=</span><span class="n">total_size</span><span class="p">,</span>
-</span><span data-line="111">        <span class="n">unit_scale</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
-</span><span data-line="112">        <span class="n">miniters</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span>
-</span><span data-line="113">        <span class="n">desc</span><span class="o">=</span><span class="n">url</span><span class="o">.</span><span class="n">split</span><span class="p">(</span><span class="s2">"/"</span><span class="p">)[</span><span class="o">-</span><span class="mi">1</span><span class="p">],</span>
-</span><span data-line="114">    <span class="p">)</span> <span class="k">as</span> <span class="n">t</span><span class="p">:</span>
-</span><span data-line="115">        <span class="n">urllib</span><span class="o">.</span><span class="n">request</span><span class="o">.</span><span class="n">urlretrieve</span><span class="p">(</span><span class="n">url</span><span class="p">,</span> <span class="n">filename</span><span class="o">=</span><span class="n">path</span><span class="p">,</span> <span class="n">reporthook</span><span class="o">=</span><span class="n">t</span><span class="o">.</span><span class="n">update_to</span><span class="p">)</span>
-</span><span data-line="116">
-</span><span data-line="117">    <span class="k">return</span> <span class="n">path</span></div>
-
+</span><span data-line="101"><span class="sd">    Args:</span>
+</span><span data-line="102"><span class="sd">        url (string): The url.</span>
+</span><span data-line="103"><span class="sd">        folder (string): The folder.</span>
+</span><span data-line="104"><span class="sd">        log (bool, optional): If :obj:`False`, will not print anything to the</span>
+</span><span data-line="105"><span class="sd">            console. (default: :obj:`True`)</span>
+</span><span data-line="106">
+</span><span data-line="107"><span class="sd">    Adtapted from torch_geometric.data.download.py</span>
+</span><span data-line="108"><span class="sd">    """</span>
+</span><span data-line="109">    <span class="kn">import</span><span class="w"> </span><span class="nn">os.path</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">osp</span>
+</span><span data-line="110">
+</span><span data-line="111">    <span class="n">filename</span> <span class="o">=</span> <span class="n">url</span><span class="o">.</span><span class="n">rpartition</span><span class="p">(</span><span class="s2">"/"</span><span class="p">)[</span><span class="mi">2</span><span class="p">]</span><span class="o">.</span><span class="n">split</span><span class="p">(</span><span class="s2">"?"</span><span class="p">)[</span><span class="mi">0</span><span class="p">]</span>
+</span><span data-line="112">    <span class="n">path</span> <span class="o">=</span> <span class="n">osp</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">folder</span><span class="p">,</span> <span class="n">filename</span><span class="p">)</span>
+</span><span data-line="113">
+</span><span data-line="114">    <span class="k">if</span> <span class="n">osp</span><span class="o">.</span><span class="n">exists</span><span class="p">(</span><span class="n">path</span><span class="p">):</span>  <span class="c1"># pragma: no cover</span>
+</span><span data-line="115">        <span class="k">if</span> <span class="n">log</span><span class="p">:</span>
+</span><span data-line="116">            <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Using existing file </span><span class="si">{</span><span class="n">filename</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span> <span class="n">file</span><span class="o">=</span><span class="n">sys</span><span class="o">.</span><span class="n">stderr</span><span class="p">)</span>
+</span><span data-line="117">        <span class="k">return</span> <span class="n">path</span>
 </span><span data-line="118">
-</span><span data-line="119">
+</span><span data-line="119">    <span class="k">if</span> <span class="n">log</span><span class="p">:</span>
+</span><span data-line="120">        <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Downloading </span><span class="si">{</span><span class="n">url</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span> <span class="n">file</span><span class="o">=</span><span class="n">sys</span><span class="o">.</span><span class="n">stderr</span><span class="p">)</span>
+</span><span data-line="121">
+</span><span data-line="122">    <span class="n">makedirs</span><span class="p">(</span><span class="n">folder</span><span class="p">)</span>
+</span><span data-line="123">
+</span><span data-line="124">    <span class="n">response</span> <span class="o">=</span> <span class="n">requests</span><span class="o">.</span><span class="n">head</span><span class="p">(</span><span class="n">url</span><span class="p">)</span>
+</span><span data-line="125">    <span class="n">total_size</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">response</span><span class="o">.</span><span class="n">headers</span><span class="p">[</span><span class="s2">"content-length"</span><span class="p">])</span>
+</span><span data-line="126">    <span class="k">with</span> <span class="n">DownloadProgressBar</span><span class="p">(</span>
+</span><span data-line="127">        <span class="n">unit</span><span class="o">=</span><span class="s2">"B"</span><span class="p">,</span>
+</span><span data-line="128">        <span class="n">total</span><span class="o">=</span><span class="n">total_size</span><span class="p">,</span>
+</span><span data-line="129">        <span class="n">unit_scale</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+</span><span data-line="130">        <span class="n">miniters</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span>
+</span><span data-line="131">        <span class="n">desc</span><span class="o">=</span><span class="n">url</span><span class="o">.</span><span class="n">split</span><span class="p">(</span><span class="s2">"/"</span><span class="p">)[</span><span class="o">-</span><span class="mi">1</span><span class="p">],</span>
+</span><span data-line="132">    <span class="p">)</span> <span class="k">as</span> <span class="n">t</span><span class="p">:</span>
+</span><span data-line="133">        <span class="n">urllib</span><span class="o">.</span><span class="n">request</span><span class="o">.</span><span class="n">urlretrieve</span><span class="p">(</span><span class="n">url</span><span class="p">,</span> <span class="n">filename</span><span class="o">=</span><span class="n">path</span><span class="p">,</span> <span class="n">reporthook</span><span class="o">=</span><span class="n">t</span><span class="o">.</span><span class="n">update_to</span><span class="p">)</span>
+</span><span data-line="134">
+</span><span data-line="135">    <span class="k">return</span> <span class="n">path</span></div>
+
+</span><span data-line="136">
+</span><span data-line="137">
 <div class="viewcode-block" id="load_yaml">
 <a class="viewcode-back" href="../../misc/utils.html#mlcg.utils.load_yaml">[docs]</a>
-</span><span data-line="120"><span class="k">def</span><span class="w"> </span><span class="nf">load_yaml</span><span class="p">(</span><span class="n">fn</span><span class="p">):</span>
-</span><span data-line="121"><span class="w">    </span><span class="sd">"""Load a yaml file using ruamel.yaml"""</span>
-</span><span data-line="122">    <span class="k">with</span> <span class="nb">open</span><span class="p">(</span><span class="n">fn</span><span class="p">,</span> <span class="s2">"r"</span><span class="p">)</span> <span class="k">as</span> <span class="n">f</span><span class="p">:</span>
-</span><span data-line="123">        <span class="n">data</span> <span class="o">=</span> <span class="n">yaml</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="n">f</span><span class="p">)</span>
-</span><span data-line="124">    <span class="k">return</span> <span class="n">data</span></div>
+</span><span data-line="138"><span class="k">def</span><span class="w"> </span><span class="nf">load_yaml</span><span class="p">(</span><span class="n">fn</span><span class="p">):</span>
+</span><span data-line="139"><span class="w">    </span><span class="sd">"""Load a yaml file using ruamel.yaml"""</span>
+</span><span data-line="140">    <span class="k">with</span> <span class="nb">open</span><span class="p">(</span><span class="n">fn</span><span class="p">,</span> <span class="s2">"r"</span><span class="p">)</span> <span class="k">as</span> <span class="n">f</span><span class="p">:</span>
+</span><span data-line="141">        <span class="n">data</span> <span class="o">=</span> <span class="n">yaml</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="n">f</span><span class="p">)</span>
+</span><span data-line="142">    <span class="k">return</span> <span class="n">data</span></div>
 
-</span><span data-line="125">
-</span><span data-line="126">
+</span><span data-line="143">
+</span><span data-line="144">
 <div class="viewcode-block" id="dump_yaml">
 <a class="viewcode-back" href="../../misc/utils.html#mlcg.utils.dump_yaml">[docs]</a>
-</span><span data-line="127"><span class="k">def</span><span class="w"> </span><span class="nf">dump_yaml</span><span class="p">(</span><span class="n">fn</span><span class="p">,</span> <span class="n">data</span><span class="p">):</span>
-</span><span data-line="128"><span class="w">    </span><span class="sd">"""dump a dictionary into a yaml file using ruamel.yaml"""</span>
-</span><span data-line="129">    <span class="k">with</span> <span class="nb">open</span><span class="p">(</span><span class="n">fn</span><span class="p">,</span> <span class="s2">"w"</span><span class="p">)</span> <span class="k">as</span> <span class="n">f</span><span class="p">:</span>
-</span><span data-line="130">        <span class="n">yaml</span><span class="o">.</span><span class="n">dump</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="n">f</span><span class="p">)</span></div>
+</span><span data-line="145"><span class="k">def</span><span class="w"> </span><span class="nf">dump_yaml</span><span class="p">(</span><span class="n">fn</span><span class="p">,</span> <span class="n">data</span><span class="p">):</span>
+</span><span data-line="146"><span class="w">    </span><span class="sd">"""dump a dictionary into a yaml file using ruamel.yaml"""</span>
+</span><span data-line="147">    <span class="k">with</span> <span class="nb">open</span><span class="p">(</span><span class="n">fn</span><span class="p">,</span> <span class="s2">"w"</span><span class="p">)</span> <span class="k">as</span> <span class="n">f</span><span class="p">:</span>
+</span><span data-line="148">        <span class="n">yaml</span><span class="o">.</span><span class="n">dump</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="n">f</span><span class="p">)</span></div>
 
-</span><span data-line="131">
-</span><span data-line="132">
-</span><span data-line="133"><span class="k">def</span><span class="w"> </span><span class="nf">train_val_test_split</span><span class="p">(</span>
-</span><span data-line="134">    <span class="n">dset_len</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span>
-</span><span data-line="135">    <span class="n">val_ratio</span><span class="p">:</span> <span class="nb">float</span><span class="p">,</span>
-</span><span data-line="136">    <span class="n">test_ratio</span><span class="p">:</span> <span class="nb">float</span><span class="p">,</span>
-</span><span data-line="137">    <span class="n">seed</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">int</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-</span><span data-line="138">    <span class="n">order</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">List</span><span class="p">[</span><span class="nb">int</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-</span><span data-line="139"><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Tuple</span><span class="p">[</span><span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">]:</span>
-</span><span data-line="140"><span class="w">    </span><span class="sa">r</span><span class="sd">"""Function for producing train, validation, and test splits</span>
-</span><span data-line="141"><span class="sd">    from a dataset using `sklearn.model_selection.train_test_split`</span>
-</span><span data-line="142">
-</span><span data-line="143"><span class="sd">    Parameters</span>
-</span><span data-line="144"><span class="sd">    ----------</span>
-</span><span data-line="145"><span class="sd">    dset_len:</span>
-</span><span data-line="146"><span class="sd">        Dataset length</span>
-</span><span data-line="147"><span class="sd">    val_ratio:</span>
-</span><span data-line="148"><span class="sd">        Ratio of validation set size to dataset size</span>
-</span><span data-line="149"><span class="sd">    test_ratio:</span>
-</span><span data-line="150"><span class="sd">        Ratio of test set size to dataset set size</span>
-</span><span data-line="151"><span class="sd">    seed:</span>
-</span><span data-line="152"><span class="sd">        If specified, this seed sets the `random_state` kwarg in</span>
-</span><span data-line="153"><span class="sd">        `sklearn.model_selection.train_test_split`</span>
-</span><span data-line="154"><span class="sd">    order:</span>
-</span><span data-line="155"><span class="sd">        If specified, the dataset is not shuffled and the</span>
-</span><span data-line="156"><span class="sd">        sets are sequentially along the order list in the</span>
-</span><span data-line="157"><span class="sd">        order (train, validation, test)</span>
-</span><span data-line="158">
-</span><span data-line="159"><span class="sd">    Returns</span>
-</span><span data-line="160"><span class="sd">    -------</span>
-</span><span data-line="161"><span class="sd">    idx_train:</span>
-</span><span data-line="162"><span class="sd">        The indices of training examples in the dataset</span>
-</span><span data-line="163"><span class="sd">    idx_val:</span>
-</span><span data-line="164"><span class="sd">        The indices of validation examples in the dataset</span>
-</span><span data-line="165"><span class="sd">    idx_test:</span>
-</span><span data-line="166"><span class="sd">        The indices of test examples in the dataset</span>
-</span><span data-line="167"><span class="sd">    """</span>
-</span><span data-line="168">
-</span><span data-line="169">    <span class="n">shuffle</span> <span class="o">=</span> <span class="kc">True</span> <span class="k">if</span> <span class="n">order</span> <span class="ow">is</span> <span class="kc">None</span> <span class="k">else</span> <span class="kc">False</span>
-</span><span data-line="170">    <span class="n">valtest_ratio</span> <span class="o">=</span> <span class="n">val_ratio</span> <span class="o">+</span> <span class="n">test_ratio</span>
-</span><span data-line="171">    <span class="n">idx_train</span> <span class="o">=</span> <span class="nb">list</span><span class="p">(</span><span class="nb">range</span><span class="p">(</span><span class="n">dset_len</span><span class="p">))</span>
-</span><span data-line="172">    <span class="n">idx_test</span> <span class="o">=</span> <span class="p">[]</span>
-</span><span data-line="173">    <span class="n">idx_val</span> <span class="o">=</span> <span class="p">[]</span>
-</span><span data-line="174">    <span class="k">if</span> <span class="n">valtest_ratio</span> <span class="o">&gt;</span> <span class="mi">0</span> <span class="ow">and</span> <span class="n">dset_len</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
-</span><span data-line="175">        <span class="n">idx_train</span><span class="p">,</span> <span class="n">idx_tmp</span> <span class="o">=</span> <span class="n">train_test_split</span><span class="p">(</span>
-</span><span data-line="176">            <span class="nb">range</span><span class="p">(</span><span class="n">dset_len</span><span class="p">),</span>
-</span><span data-line="177">            <span class="n">test_size</span><span class="o">=</span><span class="n">valtest_ratio</span><span class="p">,</span>
-</span><span data-line="178">            <span class="n">random_state</span><span class="o">=</span><span class="n">seed</span><span class="p">,</span>
-</span><span data-line="179">            <span class="n">shuffle</span><span class="o">=</span><span class="n">shuffle</span><span class="p">,</span>
-</span><span data-line="180">        <span class="p">)</span>
-</span><span data-line="181">        <span class="k">if</span> <span class="n">test_ratio</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
-</span><span data-line="182">            <span class="n">idx_val</span> <span class="o">=</span> <span class="n">idx_tmp</span>
-</span><span data-line="183">        <span class="k">elif</span> <span class="n">val_ratio</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
-</span><span data-line="184">            <span class="n">idx_test</span> <span class="o">=</span> <span class="n">idx_tmp</span>
-</span><span data-line="185">        <span class="k">else</span><span class="p">:</span>
-</span><span data-line="186">            <span class="n">test_val_ratio</span> <span class="o">=</span> <span class="n">test_ratio</span> <span class="o">/</span> <span class="p">(</span><span class="n">test_ratio</span> <span class="o">+</span> <span class="n">val_ratio</span><span class="p">)</span>
-</span><span data-line="187">            <span class="n">idx_val</span><span class="p">,</span> <span class="n">idx_test</span> <span class="o">=</span> <span class="n">train_test_split</span><span class="p">(</span>
-</span><span data-line="188">                <span class="n">idx_tmp</span><span class="p">,</span>
-</span><span data-line="189">                <span class="n">test_size</span><span class="o">=</span><span class="n">test_val_ratio</span><span class="p">,</span>
-</span><span data-line="190">                <span class="n">random_state</span><span class="o">=</span><span class="n">seed</span><span class="p">,</span>
-</span><span data-line="191">                <span class="n">shuffle</span><span class="o">=</span><span class="n">shuffle</span><span class="p">,</span>
-</span><span data-line="192">            <span class="p">)</span>
-</span><span data-line="193">
-</span><span data-line="194">    <span class="k">if</span> <span class="n">order</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
-</span><span data-line="195">        <span class="n">idx_train</span> <span class="o">=</span> <span class="p">[</span><span class="n">order</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="n">idx_train</span><span class="p">]</span>
-</span><span data-line="196">        <span class="n">idx_val</span> <span class="o">=</span> <span class="p">[</span><span class="n">order</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="n">idx_val</span><span class="p">]</span>
-</span><span data-line="197">        <span class="n">idx_test</span> <span class="o">=</span> <span class="p">[</span><span class="n">order</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="n">idx_test</span><span class="p">]</span>
-</span><span data-line="198">
-</span><span data-line="199">    <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">(</span><span class="n">idx_train</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">(</span><span class="n">idx_val</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">(</span><span class="n">idx_test</span><span class="p">)</span>
-</span><span data-line="200">
-</span><span data-line="201">
+</span><span data-line="149">
+</span><span data-line="150">
+</span><span data-line="151"><span class="k">def</span><span class="w"> </span><span class="nf">train_val_test_split</span><span class="p">(</span>
+</span><span data-line="152">    <span class="n">dset_len</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span>
+</span><span data-line="153">    <span class="n">val_ratio</span><span class="p">:</span> <span class="nb">float</span><span class="p">,</span>
+</span><span data-line="154">    <span class="n">test_ratio</span><span class="p">:</span> <span class="nb">float</span><span class="p">,</span>
+</span><span data-line="155">    <span class="n">seed</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">int</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+</span><span data-line="156">    <span class="n">order</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">List</span><span class="p">[</span><span class="nb">int</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+</span><span data-line="157"><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Tuple</span><span class="p">[</span><span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">]:</span>
+</span><span data-line="158"><span class="w">    </span><span class="sa">r</span><span class="sd">"""Function for producing train, validation, and test splits</span>
+</span><span data-line="159"><span class="sd">    from a dataset using `sklearn.model_selection.train_test_split`</span>
+</span><span data-line="160">
+</span><span data-line="161"><span class="sd">    Parameters</span>
+</span><span data-line="162"><span class="sd">    ----------</span>
+</span><span data-line="163"><span class="sd">    dset_len:</span>
+</span><span data-line="164"><span class="sd">        Dataset length</span>
+</span><span data-line="165"><span class="sd">    val_ratio:</span>
+</span><span data-line="166"><span class="sd">        Ratio of validation set size to dataset size</span>
+</span><span data-line="167"><span class="sd">    test_ratio:</span>
+</span><span data-line="168"><span class="sd">        Ratio of test set size to dataset set size</span>
+</span><span data-line="169"><span class="sd">    seed:</span>
+</span><span data-line="170"><span class="sd">        If specified, this seed sets the `random_state` kwarg in</span>
+</span><span data-line="171"><span class="sd">        `sklearn.model_selection.train_test_split`</span>
+</span><span data-line="172"><span class="sd">    order:</span>
+</span><span data-line="173"><span class="sd">        If specified, the dataset is not shuffled and the</span>
+</span><span data-line="174"><span class="sd">        sets are sequentially along the order list in the</span>
+</span><span data-line="175"><span class="sd">        order (train, validation, test)</span>
+</span><span data-line="176">
+</span><span data-line="177"><span class="sd">    Returns</span>
+</span><span data-line="178"><span class="sd">    -------</span>
+</span><span data-line="179"><span class="sd">    idx_train:</span>
+</span><span data-line="180"><span class="sd">        The indices of training examples in the dataset</span>
+</span><span data-line="181"><span class="sd">    idx_val:</span>
+</span><span data-line="182"><span class="sd">        The indices of validation examples in the dataset</span>
+</span><span data-line="183"><span class="sd">    idx_test:</span>
+</span><span data-line="184"><span class="sd">        The indices of test examples in the dataset</span>
+</span><span data-line="185"><span class="sd">    """</span>
+</span><span data-line="186">
+</span><span data-line="187">    <span class="n">shuffle</span> <span class="o">=</span> <span class="kc">True</span> <span class="k">if</span> <span class="n">order</span> <span class="ow">is</span> <span class="kc">None</span> <span class="k">else</span> <span class="kc">False</span>
+</span><span data-line="188">    <span class="n">valtest_ratio</span> <span class="o">=</span> <span class="n">val_ratio</span> <span class="o">+</span> <span class="n">test_ratio</span>
+</span><span data-line="189">    <span class="n">idx_train</span> <span class="o">=</span> <span class="nb">list</span><span class="p">(</span><span class="nb">range</span><span class="p">(</span><span class="n">dset_len</span><span class="p">))</span>
+</span><span data-line="190">    <span class="n">idx_test</span> <span class="o">=</span> <span class="p">[]</span>
+</span><span data-line="191">    <span class="n">idx_val</span> <span class="o">=</span> <span class="p">[]</span>
+</span><span data-line="192">    <span class="k">if</span> <span class="n">valtest_ratio</span> <span class="o">&gt;</span> <span class="mi">0</span> <span class="ow">and</span> <span class="n">dset_len</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
+</span><span data-line="193">        <span class="n">idx_train</span><span class="p">,</span> <span class="n">idx_tmp</span> <span class="o">=</span> <span class="n">train_test_split</span><span class="p">(</span>
+</span><span data-line="194">            <span class="nb">range</span><span class="p">(</span><span class="n">dset_len</span><span class="p">),</span>
+</span><span data-line="195">            <span class="n">test_size</span><span class="o">=</span><span class="n">valtest_ratio</span><span class="p">,</span>
+</span><span data-line="196">            <span class="n">random_state</span><span class="o">=</span><span class="n">seed</span><span class="p">,</span>
+</span><span data-line="197">            <span class="n">shuffle</span><span class="o">=</span><span class="n">shuffle</span><span class="p">,</span>
+</span><span data-line="198">        <span class="p">)</span>
+</span><span data-line="199">        <span class="k">if</span> <span class="n">test_ratio</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+</span><span data-line="200">            <span class="n">idx_val</span> <span class="o">=</span> <span class="n">idx_tmp</span>
+</span><span data-line="201">        <span class="k">elif</span> <span class="n">val_ratio</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+</span><span data-line="202">            <span class="n">idx_test</span> <span class="o">=</span> <span class="n">idx_tmp</span>
+</span><span data-line="203">        <span class="k">else</span><span class="p">:</span>
+</span><span data-line="204">            <span class="n">test_val_ratio</span> <span class="o">=</span> <span class="n">test_ratio</span> <span class="o">/</span> <span class="p">(</span><span class="n">test_ratio</span> <span class="o">+</span> <span class="n">val_ratio</span><span class="p">)</span>
+</span><span data-line="205">            <span class="n">idx_val</span><span class="p">,</span> <span class="n">idx_test</span> <span class="o">=</span> <span class="n">train_test_split</span><span class="p">(</span>
+</span><span data-line="206">                <span class="n">idx_tmp</span><span class="p">,</span>
+</span><span data-line="207">                <span class="n">test_size</span><span class="o">=</span><span class="n">test_val_ratio</span><span class="p">,</span>
+</span><span data-line="208">                <span class="n">random_state</span><span class="o">=</span><span class="n">seed</span><span class="p">,</span>
+</span><span data-line="209">                <span class="n">shuffle</span><span class="o">=</span><span class="n">shuffle</span><span class="p">,</span>
+</span><span data-line="210">            <span class="p">)</span>
+</span><span data-line="211">
+</span><span data-line="212">    <span class="k">if</span> <span class="n">order</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+</span><span data-line="213">        <span class="n">idx_train</span> <span class="o">=</span> <span class="p">[</span><span class="n">order</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="n">idx_train</span><span class="p">]</span>
+</span><span data-line="214">        <span class="n">idx_val</span> <span class="o">=</span> <span class="p">[</span><span class="n">order</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="n">idx_val</span><span class="p">]</span>
+</span><span data-line="215">        <span class="n">idx_test</span> <span class="o">=</span> <span class="p">[</span><span class="n">order</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="n">idx_test</span><span class="p">]</span>
+</span><span data-line="216">
+</span><span data-line="217">    <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">(</span><span class="n">idx_train</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">(</span><span class="n">idx_val</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">(</span><span class="n">idx_test</span><span class="p">)</span>
+</span><span data-line="218">
+</span><span data-line="219">
 <div class="viewcode-block" id="make_splits">
 <a class="viewcode-back" href="../../misc/utils.html#mlcg.utils.make_splits">[docs]</a>
-</span><span data-line="202"><span class="k">def</span><span class="w"> </span><span class="nf">make_splits</span><span class="p">(</span>
-</span><span data-line="203">    <span class="n">dataset_len</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span>
-</span><span data-line="204">    <span class="n">val_ratio</span><span class="p">:</span> <span class="nb">float</span><span class="p">,</span>
-</span><span data-line="205">    <span class="n">test_ratio</span><span class="p">:</span> <span class="nb">float</span><span class="p">,</span>
-</span><span data-line="206">    <span class="n">seed</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">int</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-</span><span data-line="207">    <span class="n">filename</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-</span><span data-line="208">    <span class="n">splits</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-</span><span data-line="209">    <span class="n">order</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">List</span><span class="p">[</span><span class="nb">int</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-</span><span data-line="210"><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Tuple</span><span class="p">[</span><span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">,</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">,</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">]:</span>
-</span><span data-line="211"><span class="w">    </span><span class="sd">"""Function for making train, validation, and test sets</span>
-</span><span data-line="212"><span class="sd">    and then optionally saving them to disk using `numpy.savez`.</span>
-</span><span data-line="213"><span class="sd">    Splits are returned as torch tensors.</span>
-</span><span data-line="214">
-</span><span data-line="215"><span class="sd">    Parameters</span>
-</span><span data-line="216"><span class="sd">    ----------</span>
-</span><span data-line="217"><span class="sd">    dataset_len:</span>
-</span><span data-line="218"><span class="sd">        Dataset length</span>
-</span><span data-line="219"><span class="sd">    val_ratio:</span>
-</span><span data-line="220"><span class="sd">        Ratio of validation set size to dataset size</span>
-</span><span data-line="221"><span class="sd">    test_ratio:</span>
-</span><span data-line="222"><span class="sd">        Ratio of test set size to dataset set size</span>
-</span><span data-line="223"><span class="sd">    filename:</span>
-</span><span data-line="224"><span class="sd">        Filename for the numpy zipped archive to save the</span>
-</span><span data-line="225"><span class="sd">        splits, with the keys "idx_train", "idx_val", and</span>
-</span><span data-line="226"><span class="sd">        "idx_test". If None, the splits are not saved.</span>
-</span><span data-line="227"><span class="sd">    splits:</span>
-</span><span data-line="228"><span class="sd">        Filename from which pre-specified splits may be</span>
-</span><span data-line="229"><span class="sd">        loaded. Must be a valid numpy zipped archive file</span>
-</span><span data-line="230"><span class="sd">        with the keys "idx_train", "idx_val", "idx_test".</span>
-</span><span data-line="231"><span class="sd">    order:</span>
-</span><span data-line="232"><span class="sd">        If specified, the dataset is not shuffled and the</span>
-</span><span data-line="233"><span class="sd">        sets are sequentially along the order list in the</span>
-</span><span data-line="234"><span class="sd">        order (train, validation, test)</span>
-</span><span data-line="235">
-</span><span data-line="236"><span class="sd">    Returns</span>
-</span><span data-line="237"><span class="sd">    -------</span>
-</span><span data-line="238"><span class="sd">    idx_train:</span>
-</span><span data-line="239"><span class="sd">        The indices of training examples in the dataset</span>
-</span><span data-line="240"><span class="sd">    idx_val:</span>
-</span><span data-line="241"><span class="sd">        The indices of validation examples in the dataset</span>
-</span><span data-line="242"><span class="sd">    idx_test:</span>
-</span><span data-line="243"><span class="sd">        The indices of test examples in the dataset</span>
-</span><span data-line="244"><span class="sd">    """</span>
-</span><span data-line="245">
-</span><span data-line="246">    <span class="k">if</span> <span class="n">splits</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
-</span><span data-line="247">        <span class="n">splits</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="n">splits</span><span class="p">)</span>
-</span><span data-line="248">        <span class="n">idx_train</span> <span class="o">=</span> <span class="n">splits</span><span class="p">[</span><span class="s2">"idx_train"</span><span class="p">]</span>
-</span><span data-line="249">        <span class="n">idx_val</span> <span class="o">=</span> <span class="n">splits</span><span class="p">[</span><span class="s2">"idx_val"</span><span class="p">]</span>
-</span><span data-line="250">        <span class="n">idx_test</span> <span class="o">=</span> <span class="n">splits</span><span class="p">[</span><span class="s2">"idx_test"</span><span class="p">]</span>
-</span><span data-line="251">    <span class="k">else</span><span class="p">:</span>
-</span><span data-line="252">        <span class="n">idx_train</span><span class="p">,</span> <span class="n">idx_val</span><span class="p">,</span> <span class="n">idx_test</span> <span class="o">=</span> <span class="n">train_val_test_split</span><span class="p">(</span>
-</span><span data-line="253">            <span class="n">dataset_len</span><span class="p">,</span> <span class="n">val_ratio</span><span class="p">,</span> <span class="n">test_ratio</span><span class="p">,</span> <span class="n">seed</span><span class="p">,</span> <span class="n">order</span>
-</span><span data-line="254">        <span class="p">)</span>
-</span><span data-line="255">
-</span><span data-line="256">    <span class="k">if</span> <span class="n">filename</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
-</span><span data-line="257">        <span class="n">np</span><span class="o">.</span><span class="n">savez</span><span class="p">(</span>
-</span><span data-line="258">            <span class="n">filename</span><span class="p">,</span> <span class="n">idx_train</span><span class="o">=</span><span class="n">idx_train</span><span class="p">,</span> <span class="n">idx_val</span><span class="o">=</span><span class="n">idx_val</span><span class="p">,</span> <span class="n">idx_test</span><span class="o">=</span><span class="n">idx_test</span>
-</span><span data-line="259">        <span class="p">)</span>
-</span><span data-line="260">
-</span><span data-line="261">    <span class="k">return</span> <span class="p">(</span>
-</span><span data-line="262">        <span class="n">torch</span><span class="o">.</span><span class="n">from_numpy</span><span class="p">(</span><span class="n">idx_train</span><span class="p">),</span>
-</span><span data-line="263">        <span class="n">torch</span><span class="o">.</span><span class="n">from_numpy</span><span class="p">(</span><span class="n">idx_val</span><span class="p">),</span>
-</span><span data-line="264">        <span class="n">torch</span><span class="o">.</span><span class="n">from_numpy</span><span class="p">(</span><span class="n">idx_test</span><span class="p">),</span>
-</span><span data-line="265">    <span class="p">)</span></div>
+</span><span data-line="220"><span class="k">def</span><span class="w"> </span><span class="nf">make_splits</span><span class="p">(</span>
+</span><span data-line="221">    <span class="n">dataset_len</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span>
+</span><span data-line="222">    <span class="n">val_ratio</span><span class="p">:</span> <span class="nb">float</span><span class="p">,</span>
+</span><span data-line="223">    <span class="n">test_ratio</span><span class="p">:</span> <span class="nb">float</span><span class="p">,</span>
+</span><span data-line="224">    <span class="n">seed</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">int</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+</span><span data-line="225">    <span class="n">filename</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+</span><span data-line="226">    <span class="n">splits</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+</span><span data-line="227">    <span class="n">order</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">List</span><span class="p">[</span><span class="nb">int</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+</span><span data-line="228"><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Tuple</span><span class="p">[</span><span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">,</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">,</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">]:</span>
+</span><span data-line="229"><span class="w">    </span><span class="sd">"""Function for making train, validation, and test sets</span>
+</span><span data-line="230"><span class="sd">    and then optionally saving them to disk using `numpy.savez`.</span>
+</span><span data-line="231"><span class="sd">    Splits are returned as torch tensors.</span>
+</span><span data-line="232">
+</span><span data-line="233"><span class="sd">    Parameters</span>
+</span><span data-line="234"><span class="sd">    ----------</span>
+</span><span data-line="235"><span class="sd">    dataset_len:</span>
+</span><span data-line="236"><span class="sd">        Dataset length</span>
+</span><span data-line="237"><span class="sd">    val_ratio:</span>
+</span><span data-line="238"><span class="sd">        Ratio of validation set size to dataset size</span>
+</span><span data-line="239"><span class="sd">    test_ratio:</span>
+</span><span data-line="240"><span class="sd">        Ratio of test set size to dataset set size</span>
+</span><span data-line="241"><span class="sd">    filename:</span>
+</span><span data-line="242"><span class="sd">        Filename for the numpy zipped archive to save the</span>
+</span><span data-line="243"><span class="sd">        splits, with the keys "idx_train", "idx_val", and</span>
+</span><span data-line="244"><span class="sd">        "idx_test". If None, the splits are not saved.</span>
+</span><span data-line="245"><span class="sd">    splits:</span>
+</span><span data-line="246"><span class="sd">        Filename from which pre-specified splits may be</span>
+</span><span data-line="247"><span class="sd">        loaded. Must be a valid numpy zipped archive file</span>
+</span><span data-line="248"><span class="sd">        with the keys "idx_train", "idx_val", "idx_test".</span>
+</span><span data-line="249"><span class="sd">    order:</span>
+</span><span data-line="250"><span class="sd">        If specified, the dataset is not shuffled and the</span>
+</span><span data-line="251"><span class="sd">        sets are sequentially along the order list in the</span>
+</span><span data-line="252"><span class="sd">        order (train, validation, test)</span>
+</span><span data-line="253">
+</span><span data-line="254"><span class="sd">    Returns</span>
+</span><span data-line="255"><span class="sd">    -------</span>
+</span><span data-line="256"><span class="sd">    idx_train:</span>
+</span><span data-line="257"><span class="sd">        The indices of training examples in the dataset</span>
+</span><span data-line="258"><span class="sd">    idx_val:</span>
+</span><span data-line="259"><span class="sd">        The indices of validation examples in the dataset</span>
+</span><span data-line="260"><span class="sd">    idx_test:</span>
+</span><span data-line="261"><span class="sd">        The indices of test examples in the dataset</span>
+</span><span data-line="262"><span class="sd">    """</span>
+</span><span data-line="263">
+</span><span data-line="264">    <span class="k">if</span> <span class="n">splits</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+</span><span data-line="265">        <span class="n">splits</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="n">splits</span><span class="p">)</span>
+</span><span data-line="266">        <span class="n">idx_train</span> <span class="o">=</span> <span class="n">splits</span><span class="p">[</span><span class="s2">"idx_train"</span><span class="p">]</span>
+</span><span data-line="267">        <span class="n">idx_val</span> <span class="o">=</span> <span class="n">splits</span><span class="p">[</span><span class="s2">"idx_val"</span><span class="p">]</span>
+</span><span data-line="268">        <span class="n">idx_test</span> <span class="o">=</span> <span class="n">splits</span><span class="p">[</span><span class="s2">"idx_test"</span><span class="p">]</span>
+</span><span data-line="269">    <span class="k">else</span><span class="p">:</span>
+</span><span data-line="270">        <span class="n">idx_train</span><span class="p">,</span> <span class="n">idx_val</span><span class="p">,</span> <span class="n">idx_test</span> <span class="o">=</span> <span class="n">train_val_test_split</span><span class="p">(</span>
+</span><span data-line="271">            <span class="n">dataset_len</span><span class="p">,</span> <span class="n">val_ratio</span><span class="p">,</span> <span class="n">test_ratio</span><span class="p">,</span> <span class="n">seed</span><span class="p">,</span> <span class="n">order</span>
+</span><span data-line="272">        <span class="p">)</span>
+</span><span data-line="273">
+</span><span data-line="274">    <span class="k">if</span> <span class="n">filename</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+</span><span data-line="275">        <span class="n">np</span><span class="o">.</span><span class="n">savez</span><span class="p">(</span>
+</span><span data-line="276">            <span class="n">filename</span><span class="p">,</span> <span class="n">idx_train</span><span class="o">=</span><span class="n">idx_train</span><span class="p">,</span> <span class="n">idx_val</span><span class="o">=</span><span class="n">idx_val</span><span class="p">,</span> <span class="n">idx_test</span><span class="o">=</span><span class="n">idx_test</span>
+</span><span data-line="277">        <span class="p">)</span>
+</span><span data-line="278">
+</span><span data-line="279">    <span class="k">return</span> <span class="p">(</span>
+</span><span data-line="280">        <span class="n">torch</span><span class="o">.</span><span class="n">from_numpy</span><span class="p">(</span><span class="n">idx_train</span><span class="p">),</span>
+</span><span data-line="281">        <span class="n">torch</span><span class="o">.</span><span class="n">from_numpy</span><span class="p">(</span><span class="n">idx_val</span><span class="p">),</span>
+</span><span data-line="282">        <span class="n">torch</span><span class="o">.</span><span class="n">from_numpy</span><span class="p">(</span><span class="n">idx_test</span><span class="p">),</span>
+</span><span data-line="283">    <span class="p">)</span></div>
 
-</span><span data-line="266">
-</span><span data-line="267">
-</span><span data-line="268"><span class="k">def</span><span class="w"> </span><span class="nf">calc_num_samples</span><span class="p">(</span><span class="n">wts</span><span class="p">):</span>
-</span><span data-line="269"><span class="w">    </span><span class="sd">"""Given a weights array, estimate the number of samples"""</span>
-</span><span data-line="270">    <span class="k">return</span> <span class="nb">int</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">clip</span><span class="p">(</span><span class="n">wts</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">)))</span>
-</span><span data-line="271">
-</span><span data-line="272">
-</span><span data-line="273"><span class="n">log</span> <span class="o">=</span> <span class="n">logging</span><span class="o">.</span><span class="n">getLogger</span><span class="p">(</span><span class="vm">__name__</span><span class="p">)</span>
-</span><span data-line="274">
-</span><span data-line="275">
-</span><span data-line="276"><span class="k">def</span><span class="w"> </span><span class="nf">print_nan_gradients</span><span class="p">(</span><span class="n">model</span><span class="p">:</span> <span class="n">nn</span><span class="o">.</span><span class="n">Module</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
-</span><span data-line="277"><span class="w">    </span><span class="sd">"""Iterates over model parameters and prints out parameter + gradient information if NaN."""</span>
-</span><span data-line="278">    <span class="k">for</span> <span class="n">param</span> <span class="ow">in</span> <span class="n">model</span><span class="o">.</span><span class="n">parameters</span><span class="p">():</span>
-</span><span data-line="279">        <span class="k">if</span> <span class="p">(</span><span class="n">param</span><span class="o">.</span><span class="n">grad</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">)</span> <span class="ow">and</span> <span class="n">torch</span><span class="o">.</span><span class="n">isnan</span><span class="p">(</span><span class="n">param</span><span class="o">.</span><span class="n">grad</span><span class="o">.</span><span class="n">float</span><span class="p">())</span><span class="o">.</span><span class="n">any</span><span class="p">():</span>
-</span><span data-line="280">            <span class="n">log</span><span class="o">.</span><span class="n">info</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">param</span><span class="si">}</span><span class="s2">, </span><span class="si">{</span><span class="n">param</span><span class="o">.</span><span class="n">grad</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
-</span><span data-line="281">
-</span><span data-line="282">
-</span><span data-line="283"><span class="k">def</span><span class="w"> </span><span class="nf">detect_nan_parameters</span><span class="p">(</span><span class="n">model</span><span class="p">:</span> <span class="n">nn</span><span class="o">.</span><span class="n">Module</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
-</span><span data-line="284"><span class="w">    </span><span class="sd">"""Iterates over model parameters and prints gradients if any parameter is not finite.</span>
+</span><span data-line="284">
 </span><span data-line="285">
-</span><span data-line="286"><span class="sd">    Raises:</span>
-</span><span data-line="287"><span class="sd">        ValueError:</span>
-</span><span data-line="288"><span class="sd">            If ``NaN`` or ``inf`` values are found</span>
-</span><span data-line="289"><span class="sd">    """</span>
-</span><span data-line="290">    <span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="n">param</span> <span class="ow">in</span> <span class="n">model</span><span class="o">.</span><span class="n">named_parameters</span><span class="p">():</span>
-</span><span data-line="291">        <span class="k">if</span> <span class="ow">not</span> <span class="n">torch</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">param</span><span class="p">)</span><span class="o">.</span><span class="n">all</span><span class="p">():</span>
-</span><span data-line="292">            <span class="n">print_nan_gradients</span><span class="p">(</span><span class="n">model</span><span class="p">)</span>
-</span><span data-line="293">            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
-</span><span data-line="294">                <span class="sa">f</span><span class="s2">"Detected nan and/or inf values in `</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2">`."</span>
-</span><span data-line="295">                <span class="s2">" Check your forward pass for numerically unstable operations."</span>
-</span><span data-line="296">            <span class="p">)</span>
+</span><span data-line="286"><span class="k">def</span><span class="w"> </span><span class="nf">calc_num_samples</span><span class="p">(</span><span class="n">wts</span><span class="p">):</span>
+</span><span data-line="287"><span class="w">    </span><span class="sd">"""Given a weights array, estimate the number of samples"""</span>
+</span><span data-line="288">    <span class="k">return</span> <span class="nb">int</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">clip</span><span class="p">(</span><span class="n">wts</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">)))</span>
+</span><span data-line="289">
+</span><span data-line="290">
+</span><span data-line="291"><span class="n">log</span> <span class="o">=</span> <span class="n">logging</span><span class="o">.</span><span class="n">getLogger</span><span class="p">(</span><span class="vm">__name__</span><span class="p">)</span>
+</span><span data-line="292">
+</span><span data-line="293">
+</span><span data-line="294"><span class="k">def</span><span class="w"> </span><span class="nf">print_nan_gradients</span><span class="p">(</span><span class="n">model</span><span class="p">:</span> <span class="n">nn</span><span class="o">.</span><span class="n">Module</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+</span><span data-line="295"><span class="w">    </span><span class="sd">"""Iterates over model parameters and prints out parameter + gradient information if NaN."""</span>
+</span><span data-line="296">    <span class="k">for</span> <span class="n">param</span> <span class="ow">in</span> <span class="n">model</span><span class="o">.</span><span class="n">parameters</span><span class="p">():</span>
+</span><span data-line="297">        <span class="k">if</span> <span class="p">(</span><span class="n">param</span><span class="o">.</span><span class="n">grad</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">)</span> <span class="ow">and</span> <span class="n">torch</span><span class="o">.</span><span class="n">isnan</span><span class="p">(</span><span class="n">param</span><span class="o">.</span><span class="n">grad</span><span class="o">.</span><span class="n">float</span><span class="p">())</span><span class="o">.</span><span class="n">any</span><span class="p">():</span>
+</span><span data-line="298">            <span class="n">log</span><span class="o">.</span><span class="n">info</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">param</span><span class="si">}</span><span class="s2">, </span><span class="si">{</span><span class="n">param</span><span class="o">.</span><span class="n">grad</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+</span><span data-line="299">
+</span><span data-line="300">
+</span><span data-line="301"><span class="k">def</span><span class="w"> </span><span class="nf">detect_nan_parameters</span><span class="p">(</span><span class="n">model</span><span class="p">:</span> <span class="n">nn</span><span class="o">.</span><span class="n">Module</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+</span><span data-line="302"><span class="w">    </span><span class="sd">"""Iterates over model parameters and prints gradients if any parameter is not finite.</span>
+</span><span data-line="303">
+</span><span data-line="304"><span class="sd">    Raises:</span>
+</span><span data-line="305"><span class="sd">        ValueError:</span>
+</span><span data-line="306"><span class="sd">            If ``NaN`` or ``inf`` values are found</span>
+</span><span data-line="307"><span class="sd">    """</span>
+</span><span data-line="308">    <span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="n">param</span> <span class="ow">in</span> <span class="n">model</span><span class="o">.</span><span class="n">named_parameters</span><span class="p">():</span>
+</span><span data-line="309">        <span class="k">if</span> <span class="ow">not</span> <span class="n">torch</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">param</span><span class="p">)</span><span class="o">.</span><span class="n">all</span><span class="p">():</span>
+</span><span data-line="310">            <span class="n">print_nan_gradients</span><span class="p">(</span><span class="n">model</span><span class="p">)</span>
+</span><span data-line="311">            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+</span><span data-line="312">                <span class="sa">f</span><span class="s2">"Detected nan and/or inf values in `</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2">`."</span>
+</span><span data-line="313">                <span class="s2">" Check your forward pass for numerically unstable operations."</span>
+</span><span data-line="314">            <span class="p">)</span>
 </span></pre></div>
         </article><button class="back-to-top" type="button">
   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">

@@ -60,6 +60,7 @@ data-aria-dark="Switch to auto color mode">
         <div class="globaltoc" data-expand-depth="0"><ul class="current">
 <li class="toctree-l1"><a class="reference internal" href="../data/index.html">Data and datasets</a><ul>
 <li class="toctree-l2"><a class="reference internal" href="../data/atom_data.html">Molecular Data Representation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../data/conventions.html">Data conventions</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../data/fixed_datasets.html">Fixed datasets</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../data/h5_datasets.html">H5 Dataset</a></li>
 </ul>
@@ -81,6 +82,7 @@ data-aria-dark="Switch to auto color mode">
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="../training.html">Training</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../inference.html">Faster inference</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../simulation/index.html">Simulations</a><ul>
 <li class="toctree-l2"><a class="reference internal" href="../simulation/langevin.html">Langevin Simulation</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../simulation/overdamped.html">Overdamped Simulation</a></li>
@@ -189,6 +191,7 @@ may find the class <cite>StandardSchNet</cite> to be helpful in getting started 
 <dd><p>Small wrapper class for <span class="xref std std-ref">mlcg.nn.SchNet</span> to simplify the definition of the
 SchNet model through an input file. The upper distance cutoff attribute
 in is set by default to match the upper cutoff value in the cutoff function.</p>
+<p>Flash path: <a class="reference internal" href="../autodoc.html#mlcg.nn.flash_models.schnet.StandardSchNetFlash" title="mlcg.nn.flash_models.schnet.StandardSchNetFlash"><code class="xref py py-class docutils literal notranslate"><span class="pre">StandardSchNetFlash</span></code></a>.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
@@ -281,6 +284,8 @@ function-expanded distances with embedded features</p></li>
 <dt class="sig sig-object py" id="mlcg.nn.schnet.CFConv">
 <span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-prename descclassname"><span class="pre">mlcg.nn.schnet.</span></span><span class="sig-name descname"><span class="pre">CFConv</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">filter_network</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">cutoff</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">in_channels</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">128</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">out_channels</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">128</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">num_filters</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">128</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">aggr</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">'add'</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/mlcg/nn/schnet.html#CFConv"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#mlcg.nn.schnet.CFConv" title="Link to this definition">#</a></dt>
 <dd><p>Continuous filter convolutions for <cite>SchNet</cite>.</p>
+<p>Flash path, when called with <code class="docutils literal notranslate"><span class="pre">flash=</span></code>:
+<a class="reference internal" href="../autodoc.html#mlcg.nn.flash_models.schnet.CFConvFlash" title="mlcg.nn.flash_models.schnet.CFConvFlash"><code class="xref py py-class docutils literal notranslate"><span class="pre">CFConvFlash</span></code></a>.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
