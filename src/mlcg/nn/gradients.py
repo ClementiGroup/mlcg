@@ -70,6 +70,9 @@ class SumOut(torch.nn.Module):
         if targets is None:
             targets = [ENERGY_KEY, FORCE_KEY]
         self.targets = targets
+        if not isinstance(models, torch.nn.ModuleDict):
+            # a plain dict would leave the models unregistered (.to, .eval)
+            models = torch.nn.ModuleDict(models)
         self.models = models
         self.own_nl_models = set(own_nl_models) if own_nl_models else set()
 
@@ -162,6 +165,14 @@ class NeighborSharingSumOut(SumOut):
     ``exc_table``) from the original entry. The original
     ``data.neighbor_list`` is restored after the forward pass, so the input
     data can be reused by other models.
+
+    With the flash kernels (:func:`~mlcg.nn.flash_models.enable_flash_kernels`,
+    :func:`~mlcg.nn.flash_models.optimize_for_inference`) nothing is shared:
+    the network's flash path runs its own neighbour search, in its own
+    format, and does not read ``data.neighbor_list``. The list computed here
+    then serves the shared models only, so there are two searches per call,
+    and its host synchronization prevents the CUDA graph. The results are
+    the same.
 
     Parameters
     ----------

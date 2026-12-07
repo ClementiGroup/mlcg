@@ -1,7 +1,5 @@
 #! /usr/bin/env python
 
-from time import ctime
-import os.path as osp
 import torch
 import sys
 
@@ -27,10 +25,10 @@ def parse_cli():
 
     parser.add_argument(
         "--prior",
+        default=None,
         type=str,
         help="path to the prior model. Must be a valid .pt file.",
     )
-
     parser.add_argument(
         "--nls_method",
         type=str,
@@ -76,22 +74,29 @@ def main():
     parser = parse_cli()
     args = parser.parse_args()
 
-    full_model = merge_priors_and_checkpoint(
-        checkpoint=args.ckpt, priors=args.prior
-    )
-    full_model.to("cpu")
-    # `merge_priors_and_checkpoint` always puts the model from the
-    # checkpoint first. We can use that to extract its key
-    ckpt_key = next(iter(full_model.models), None)
-    if ckpt_key is None:
-        raise ValueError("Merged model is empty")
-    if args.nls_method is not None:
-        checkpoint_model = getattr(
-            full_model.models[ckpt_key], "model", full_model.models[ckpt_key]
+    if args.prior is not None:
+        full_model = merge_priors_and_checkpoint(
+            checkpoint=args.ckpt, priors=args.prior
         )
+    else:
+        full_model = extract_model_from_checkpoint(args.ckpt, None)
+
+    full_model.to("cpu")
+    if args.prior is not None:
+        # `merge_priors_and_checkpoint` always puts the model from the
+        # checkpoint first. We can use that to extract its key
+        ckpt_key = next(iter(full_model.models), None)
+        if ckpt_key is None:
+            raise ValueError("Merged model is empty")
+        trained = full_model.models[ckpt_key]
+    else:
+        trained = full_model
+    if args.nls_method is not None:
+        checkpoint_model = getattr(trained, "model", trained)
         # setting nls method
         checkpoint_model.nls_distance_method = args.nls_method
-    if args.convert_to_shared:
+
+    if args.convert_to_shared and args.prior is not None:
         full_model = NeighborSharingSumOut.from_base(
             full_model, ckpt_key, args.shared_nl_models
         )

@@ -72,6 +72,8 @@ class _Prior(torch.nn.Module):
     The different parameters needed for different beads in this interactions should
     be stored in `torch.nn.parameter.Buffer` objects to avoid any backwards passes
     over this parameters.
+
+    Flash paths: :mod:`mlcg.nn.flash_models.prior`.
     """
 
     def __init__(self) -> None:
