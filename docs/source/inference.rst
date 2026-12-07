@@ -118,6 +118,12 @@ Which models
 - Priors: as in the table.
 - Other modules run their standard code; a model can mix both (e.g. a
   ``SumOut`` of a flash SchNet and priors without kernels).
+- ``NeighborSharingSumOut``: correct, but nothing is shared. The flash
+  network runs its own neighbour search and does not read
+  ``data.neighbor_list``; the standard list is still computed at every
+  call for the shared priors (``FastCutoffRepulsion``,
+  ``FastCutoffExpRepulsion``, which have no kernel), and its host
+  synchronization prevents the CUDA graph.
 
 Accuracy and saving
 -------------------
