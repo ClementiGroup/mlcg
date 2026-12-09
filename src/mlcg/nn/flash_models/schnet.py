@@ -120,7 +120,8 @@ class StandardSchNetFlash(RadiusGraphFlash):
     :mod:`~mlcg.nn.kernels.pbc`). ``train()`` and loading a state dict drop
     the tables. Needs every block to be an
     :class:`~mlcg.nn.schnet.InteractionBlock` whose convolution has its
-    flash path attached."""
+    flash path attached. A reused neighbour list must be symmetric (no
+    ``max_num_neighbors`` cut)."""
 
     @staticmethod
     def supports(model: StandardSchNet) -> Optional[str]:
@@ -171,14 +172,18 @@ class StandardSchNetFlash(RadiusGraphFlash):
         :class:`~mlcg.nn.flash_models.FlashGraph` and read their filter
         tables in eval mode, or run the exact fused kernels on ``features =
         (distances, rbf)`` in row order. The per-edge tensors (and their
-        host sync) are computed only if a block has no table in use.
-        Energies of graphs whose neighbour search overflowed are NaN."""
-        row_ptr, col, valid, cell, pbc = self.radius_graph(model, data)
-        features = None
-        if not all(
+        host sync) are computed only if a block has no table in use; with
+        tables, energies of graphs whose neighbour search overflowed are NaN."""
+        if all(
             flash_of(block.conv).tabulated for block in model.interaction_blocks
         ):
-            _, _, distances = self.edge_distances(data, row_ptr, col, cell, pbc)
+            row_ptr, col, valid, cell, pbc = self.radius_graph(model, data)
+            features = None
+        else:
+            (row_ptr, col, valid, cell, pbc), (_, _, vectors) = self.edges(
+                model, data
+            )
+            distances = vectors.norm(dim=1)
             features = (distances, model.rbf_layer(distances))
         graph = FlashGraph(
             row_ptr=row_ptr,
@@ -229,12 +234,14 @@ class RBFRegularizedSchNetFlash(StandardSchNetFlash):
     def forward(
         self, model: RBFRegularizedSchNet, data: AtomicData
     ) -> AtomicData:
-        """The exact fused kernels on the radius graph of the sync-free
-        neighbour search, each block with its own regularized expansion
-        (per-edge tensors: one host sync per step). The expansion is
-        symmetric in the pair, as the kernels need."""
-        row_ptr, col, valid, cell, pbc = self.radius_graph(model, data)
-        src, dst, distances = self.edge_distances(data, row_ptr, col, cell, pbc)
+        """The exact fused kernels on the graph of
+        :meth:`~mlcg.nn.flash_models.radius.RadiusGraphFlash.edges`, each
+        block with its own regularized expansion. The expansion is symmetric
+        in the pair, as the kernels need."""
+        (row_ptr, col, valid, cell, pbc), (src, dst, vectors) = self.edges(
+            model, data
+        )
+        distances = vectors.norm(dim=1)
         types = data.atom_types
         rbf_expansion = model.rbf_layer(distances, types[src], types[dst])
         graph = FlashGraph(
