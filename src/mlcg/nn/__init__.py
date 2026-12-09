@@ -54,8 +54,11 @@ from .flash_models import (
 # the flash paths of the classes above register themselves on import
 from .flash_models import prior as _flash_prior, schnet as _flash_schnet
 from .kernels import RadiusCSR, csr_from_edge_index
+from .training import optimize_for_training, CompiledTraining
 
 __all__ = [
+    "optimize_for_training",
+    "CompiledTraining",
     "GradientsOut",
     "SumOut",
     "NeighborSharingSumOut",

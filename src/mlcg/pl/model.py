@@ -1,12 +1,19 @@
 import torch
 import pytorch_lightning as pl
+from pytorch_lightning.utilities.rank_zero import rank_zero_info
+from .. import __version__
 from ..utils import detect_nan_parameters
-from typing import Tuple
+from typing import Optional, Tuple
 from copy import deepcopy
 
 from ..data import AtomicData
 from ..data._keys import N_ATOMS_KEY
-from ..nn import Loss, GradientsOut
+from ..nn import (
+    Loss,
+    GradientsOut,
+    enable_flash_kernels,
+    optimize_for_training,
+)
 
 
 def get_class_from_str(class_path):
@@ -26,12 +33,16 @@ class PLModel(pl.LightningModule):
             instance of a model class from :ref:`mlcg.nn`.
         loss:
             instance of :ref:`mlcg.nn.Loss`.
+        optimize:
+            optional keyword arguments of :func:`mlcg.nn.optimize_for_training`,
+            e.g. ``{flash: true, compile: true}``.
     """
 
     def __init__(
         self,
         model: torch.nn.Module,
         loss: Loss,
+        optimize: Optional[dict] = None,
     ) -> None:
         """ """
 
@@ -39,6 +50,8 @@ class PLModel(pl.LightningModule):
 
         self.save_hyperparameters(logger=False)
         self.model = model
+        forward = optimize_for_training(model, **(optimize or {}))
+        self.compiled = None if forward is model else forward
         self.loss = loss
         self.validation_step_outputs = []
 
@@ -46,6 +59,19 @@ class PLModel(pl.LightningModule):
         for module in self.modules():
             if isinstance(module, GradientsOut):
                 self.derivative = True
+
+    def on_fit_start(self):
+        rank_zero_info(
+            f"mlcg {__version__}, torch {torch.__version__}, {self.device}: "
+            f"training with optimize={self.hparams.get('optimize')!r}"
+        )
+
+    def on_fit_end(self):
+        if self.compiled is not None and self.compiled.rejected_calls:
+            rank_zero_info(
+                f"{self.compiled.rejected_calls} batches ran eagerly, outside "
+                "the compiled training graph"
+            )
 
     def on_train_epoch_start(self):
         # this can avoid growing VRAM usage after 1 epoch
@@ -112,7 +138,7 @@ class PLModel(pl.LightningModule):
 
     def step(self, data: AtomicData, stage: str) -> Tuple[torch.Tensor, int]:
         with torch.set_grad_enabled(stage == "train" or self.derivative):
-            data = self.model(data)
+            data = (self.compiled or self.model)(data)
         data.out.update(**data.out[self.model.name])
         loss = self.loss(data)
         batch_size = data[N_ATOMS_KEY].shape[0]
@@ -131,7 +157,12 @@ class PLModel(pl.LightningModule):
         return loss, batch_size
 
     def get_model(self) -> torch.nn.Module:
-        return deepcopy(self.model)
+        """A copy of the trained model in the architecture it was given
+        (e.g. standard SchNet, also when trained with ``optimize``)."""
+        model = deepcopy(self.model)
+        # remove flash path from the model if enabled
+        enable_flash_kernels(model, enabled=False)
+        return model
 
     def on_load_checkpoint(self, checkpoint):
         # inject missing keys from current model before PL loads it

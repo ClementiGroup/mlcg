@@ -1,9 +1,9 @@
 import torch
-from typing import List
+from typing import List, Optional
 from pytorch_lightning.cli import OptimizerCallable, LRSchedulerCallable
 
 from mlcg.pl import PLModel
-from mlcg.nn import Loss, CustomStepLR, GradientsOut
+from mlcg.nn import Loss, CustomStepLR, GradientsOut, optimize_for_training
 
 
 class RegularizedPLModel(PLModel):
@@ -50,6 +50,8 @@ class RegularizedPLModel(PLModel):
                     - regularization.param2
                     - regularization.param3
                 lr: 0.1
+        optimize:
+            optional keyword arguments of :func:`mlcg.nn.optimize_for_training`.
     """
 
     def __init__(
@@ -59,6 +61,7 @@ class RegularizedPLModel(PLModel):
         optimizer: OptimizerCallable = torch.optim.AdamW,
         lr_scheduler: LRSchedulerCallable = CustomStepLR,
         optimizer_groups: List[dict] = [],
+        optimize: Optional[dict] = None,
     ) -> None:
         """ """
 
@@ -68,6 +71,8 @@ class RegularizedPLModel(PLModel):
             ignore=["optimizer", "lr_scheduler"], logger=False
         )
         self.model = model
+        forward = optimize_for_training(model, **(optimize or {}))
+        self.compiled = None if forward is model else forward
         self.loss = loss
         self.validation_step_outputs = []
 
