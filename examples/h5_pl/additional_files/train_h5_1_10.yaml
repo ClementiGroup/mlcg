@@ -101,6 +101,10 @@ model:
               trainable: false
   monitor: validation_loss
   step_frequency: 1
+  # faster training, see "Faster training" in the training docs
+  # optimize:
+  #   compile: true
+  #   flash: true  # ignores max_num_neighbors
 optimizer:
   class_path: torch.optim.Adam
   init_args:

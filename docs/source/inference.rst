@@ -48,6 +48,8 @@ network is a ``PythonForce``, pass the same ``optimize`` (e.g.
 ``build_system(..., network=network, device="cuda", optimize="auto")``).
 It calls :func:`~mlcg.nn.optimize_for_inference`.
 
+For training, see :ref:`faster-training`.
+
 What it does
 ------------
 
@@ -101,7 +103,7 @@ the inference state, freezes the copy in eval mode, compiles it (with
        their standard code.
 
 Measured on an RTX 3090 with the production 5-bead and Cα SchNet models:
-inside OpenMM, the step with ``flash=True`` is 4.3–6.5× faster than with
+inside OpenMM, the step with ``optimize`` is 4.3–6.5× faster than with
 the standard network compiled, and the network uses 3–30× less GPU memory,
 so correspondingly more copies fit on one GPU.
 

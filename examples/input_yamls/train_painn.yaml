@@ -93,6 +93,9 @@ model:
             init_args:
               cutoff_lower: 0
               cutoff_upper: 15.0
+  # faster training on GPU, see "Faster training" in the training docs
+  # optimize:
+  #   compile: true
 
 optimizer:
   class_path: torch.optim.AdamW

@@ -89,6 +89,10 @@ model:
               cutoff: 15
               num_rbf: 30
               trainable: false
+  # faster training on GPU, see "Faster training" in the training docs
+  # optimize:
+  #   compile: true
+  #   flash: true  # ignores max_num_neighbors
 optimizer:
   class_path: torch.optim.AdamW
   init_args:

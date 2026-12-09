@@ -97,4 +97,8 @@ model:
               cutoff: 15
               num_rbf: 64
               trainable: false
+  # faster training, see "Faster training" in the training docs
+  # optimize:
+  #   compile: true
+  #   flash: true  # ignores max_num_neighbors
 

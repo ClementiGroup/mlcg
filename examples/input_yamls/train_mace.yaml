@@ -126,3 +126,7 @@ model:
               - 22
               - 23
               - 24
+  # faster training, see "Faster training" in the training docs; for MACE
+  # compile only pays off if every batch has the same sizes
+  # optimize:
+  #   compile: true

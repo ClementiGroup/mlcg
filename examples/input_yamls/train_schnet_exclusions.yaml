@@ -69,7 +69,6 @@ model:
           activation:
             class_path: torch.nn.Tanh
             init_args: {}
-          max_num_neighbors: 20
           aggr: "add"
           cutoff:
             class_path: mlcg.nn.CosineCutoff
@@ -83,6 +82,10 @@ model:
               num_rbf: 30
               trainable: false
           excluded_order: 2
+  # faster training, see "Faster training" in the training docs
+  # optimize:
+  #   compile: true
+  #   flash: true  # ignores max_num_neighbors
 optimizer:
   class_path: torch.optim.AdamW
   init_args:
