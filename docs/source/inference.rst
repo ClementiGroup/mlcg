@@ -48,17 +48,6 @@ network is a ``PythonForce``, pass the same ``optimize`` (e.g.
 ``build_system(..., network=network, device="cuda", optimize="auto")``).
 It calls :func:`~mlcg.nn.optimize_for_inference`.
 
-**In training**, :func:`~mlcg.nn.enable_flash_kernels` switches on the
-exact fused kernels, which are trainable (double backward for force
-matching). They save memory; the filter tables, the CUDA graph and the
-neighbour search above are inference only.
-
-.. code:: python
-
-   from mlcg.nn import enable_flash_kernels
-
-   model = enable_flash_kernels(model)   # in place
-
 What it does
 ------------
 
@@ -88,7 +77,7 @@ the inference state, freezes the copy in eval mode, compiles it (with
        no tables: its filters depend on the bead types.
    * - fused message passing
      - The continuous-filter convolution runs as one kernel per row of the
-       neighbour list, without per-edge messages in memory. Trainable.
+       neighbour list, without per-edge messages in memory.
      - ``CFConv`` with ``aggr`` other than ``"add"``.
    * - sync-free neighbour search
      - The radius graph is built on the GPU directly in the kernels'
@@ -129,6 +118,12 @@ Which models
 - Priors: as in the table.
 - Other modules run their standard code; a model can mix both (e.g. a
   ``SumOut`` of a flash SchNet and priors without kernels).
+- ``NeighborSharingSumOut``: correct, but nothing is shared. The flash
+  network runs its own neighbour search and does not read
+  ``data.neighbor_list``; the standard list is still computed at every
+  call for the shared priors (``FastCutoffRepulsion``,
+  ``FastCutoffExpRepulsion``, which have no kernel), and its host
+  synchronization prevents the CUDA graph.
 
 Accuracy and saving
 -------------------

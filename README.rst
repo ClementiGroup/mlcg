@@ -67,6 +67,22 @@ the package directly with the extra matching your hardware:
 
     uv pip install ".[cu130]"
 
+**Python headers / clusters**
+
+``mlcg`` compiles a small Cython extension, so the Python interpreter must
+ship its C headers (``Python.h``). The system Python on many clusters does
+not (the ``python3-devel`` package is missing), which makes the build fail
+with ``fatal error: Python.h: No such file or directory``. ``uv sync`` is
+configured to use a uv-managed Python, which includes the headers. For a
+self-managed environment, create it with a uv-managed Python as well:
+
+.. code:: bash
+
+    uv venv --managed-python --python 3.12 /path/to/venv
+
+An environment that was already created from the system Python has to be
+recreated.
+
 **For developers**
 
 Add ``--group dev`` to install additional development dependencies
@@ -87,6 +103,22 @@ or, for a self-managed environment:
 Installing with ``pip`` instead of ``uv`` is also possible, but requires
 installing dependencies in a specific order to avoid version conflicts
 between optional model backends — see `Installation with pip`_ below.
+
+**Troubleshooting**
+
+*Installing in HPC systems*
+
+For Cython to work properly, ``gcc``, the C compiler, needs to be available
+on the ``PATH``. In a cluster or any other HPC environment, sometimes you need
+to explicitly load a ``gcc`` module for this. *Please consult the documentation
+of your HPC resource for instructions on how to do this*.
+
+*Cython fails to build extensions*
+
+In some cases the Cython extension fails to build even if most of the steps
+have been followed well. Forcing Python to version 3.12.16 can sometimes fix
+this error. In ``uv``, this can be specified with ``--python 3.12.16`` when
+creating the environment.
 
 .. end-install
 

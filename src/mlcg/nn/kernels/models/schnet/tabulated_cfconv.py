@@ -13,20 +13,18 @@ periodic boundary conditions, ``d_ij`` is the minimum-image distance
 """
 
 import copy
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 
 import torch
 from ..._triton import tl, triton
 from torch.library import triton_op, wrap_triton
 
 from ...hermite import (
-    aligned_num_knots,
-    hermite_relative_error,
     hermite_slope,
-    hermite_table,
     hermite_value,
     load_hermite_segment,
     locate_knot,
+    tabulate,
 )
 from ...pbc import minimum_image
 from ...utils import ensure_contiguous, tile_autotune
@@ -334,14 +332,18 @@ def build_filter_table(
     rbf_layer: torch.nn.Module,
     cutoff: torch.nn.Module,
     cutoff_upper: float,
-    num_knots: int,
+    num_knots: Optional[int],
+    tolerance: float,
 ) -> Tuple[torch.Tensor, float]:
     """``[num_knots, 3, F]`` table of ``cutoff(d) * filter_network(rbf(d))``
     over ``[0, cutoff_upper]``, built in float64 from the modules themselves
-    (any radial basis, cutoff, activation or filter depth), and its relative
-    interpolation error (:func:`hermite_relative_error`). Knots are placed on
-    the cutoffs' breakpoints (:func:`aligned_num_knots`), so ``num_knots``
-    may grow by up to 2x for a cutoff that declares any."""
+    (any radial basis, cutoff, activation or filter depth), and its
+    interpolation error, each filter relative to its own largest value
+    and derivative (:func:`~mlcg.nn.kernels.hermite.tabulate`, which also
+    chooses the knot count if ``num_knots`` is ``None`` and raises
+    ``ValueError`` above ``tolerance``). Knots are placed on the cutoffs'
+    breakpoints, so ``num_knots`` may grow by up to 2x for a cutoff that
+    declares any."""
     device = next(filter_network.parameters()).device
     filter_network, rbf_layer, cutoff = (
         copy.deepcopy(m).double() for m in (filter_network, rbf_layer, cutoff)
@@ -356,7 +358,6 @@ def build_filter_table(
         if hasattr(m, "breakpoints")
         for b in m.breakpoints()
     ]
-    num_knots = aligned_num_knots(cutoff_upper, num_knots, breakpoints)
-    with torch.no_grad():
-        table = hermite_table(phi, cutoff_upper, num_knots, device)
-        return table, hermite_relative_error(phi, table, cutoff_upper)
+    return tabulate(
+        phi, cutoff_upper, tolerance, device, num_knots, breakpoints
+    )

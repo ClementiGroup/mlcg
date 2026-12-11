@@ -166,6 +166,14 @@ class NeighborSharingSumOut(SumOut):
     ``data.neighbor_list`` is restored after the forward pass, so the input
     data can be reused by other models.
 
+    With the flash kernels (:func:`~mlcg.nn.flash_models.enable_flash_kernels`,
+    :func:`~mlcg.nn.flash_models.optimize_for_inference`) nothing is shared:
+    the network's flash path runs its own neighbour search, in its own
+    format, and does not read ``data.neighbor_list``. The list computed here
+    then serves the shared models only, so there are two searches per call,
+    and its host synchronization prevents the CUDA graph. The results are
+    the same.
+
     Parameters
     ----------
     nls_model_key:

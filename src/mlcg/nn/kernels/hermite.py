@@ -10,13 +10,17 @@ from two float32 values would add ``eps * |v|`` to every interpolated slope,
 an error that grows as ``1 / spacing``.
 """
 
-from typing import Callable, Sequence
+import math
+from typing import Callable, Optional, Sequence, Tuple
 
 import torch
 from ._triton import tl, triton
 
+FIRST_NUM_KNOTS = 2048
+MAX_NUM_KNOTS = 16384
 
-def aligned_num_knots(
+
+def _aligned_num_knots(
     upper: float, num_knots: int, breakpoints: Sequence[float] = ()
 ) -> int:
     """The smallest knot count in ``[num_knots, 2 num_knots)`` whose uniform
@@ -34,7 +38,7 @@ def aligned_num_knots(
     return good[0] if good else min(candidates, key=misalignment)
 
 
-def hermite_table(
+def _hermite_table(
     fn: Callable, upper: float, num_knots: int, device
 ) -> torch.Tensor:
     """Tabulate ``fn: [n] -> [n, F]`` on ``num_knots`` uniform knots over
@@ -58,12 +62,13 @@ def hermite_table(
     return table.float().contiguous()
 
 
-def hermite_relative_error(
-    fn: Callable, table: torch.Tensor, upper: float
-) -> float:
+def _relative_error(fn: Callable, table: torch.Tensor, upper: float) -> float:
     """Largest error of the interpolated value and derivative at the
-    segment midpoints (where it peaks), relative to ``max |fn|`` and
-    ``max |fn'|``.
+    segment midpoints (where it peaks), each channel relative to its own
+    ``max |fn|`` and ``max |fn'|`` (a channel much smaller than the largest
+    one counts too), floored at the float32 resolution of the largest
+    channel's: a channel below it is zero in float32 (e.g. a saturated
+    unit), and a constant one has no slope.
 
     At the midpoint ``t = 1/2`` of a segment the cubic Hermite basis
     functions are ``h00 = h01 = 1/2``, ``h10 = 1/8``, ``h11 = -1/8``, so the
@@ -72,7 +77,7 @@ def hermite_relative_error(
     interpolated derivative is ``(3 dv / 2 - (m0 + m1) / 4) / spacing``
     (the table stores the slopes ``m`` multiplied by ``spacing``). Both are
     compared with ``fn`` and ``fn'`` from :func:`torch.func.jvp` (see
-    :func:`hermite_table`)."""
+    ``_hermite_table``)."""
     num_knots = table.shape[0]
     spacing = upper / (num_knots - 1)
     mid = torch.arange(num_knots - 1, dtype=torch.float64, device=table.device)
@@ -82,10 +87,53 @@ def hermite_relative_error(
     m1 = table[1:, 1].double()
     approx_value = v0 + 0.5 * dv + 0.125 * (m0 - m1)
     approx_slope = (1.5 * dv - 0.25 * (m0 + m1)) / spacing
-    return max(
-        float((approx_value - value).abs().max() / value.abs().max()),
-        float((approx_slope - slope).abs().max() / slope.abs().max()),
-    )
+    return max(_relative(approx_value, value), _relative(approx_slope, slope))
+
+
+def _relative(approx, exact):
+    scale = exact.abs().amax(0)
+    scale = scale.clamp_min(torch.finfo(torch.float32).eps * scale.max())
+    return float(((approx - exact).abs().amax(0) / scale).max())
+
+
+def tabulate(
+    fn: Callable,
+    upper: float,
+    tolerance: float,
+    device,
+    num_knots: Optional[int] = None,
+    breakpoints: Sequence[float] = (),
+) -> Tuple[torch.Tensor, float]:
+    """Table of ``fn: [n] -> [n, F]`` over ``[0, upper]``
+    (``_hermite_table``) and its error (``_relative_error``).
+    It uses ``num_knots`` knots, or, if ``None``, the smallest power of
+    two meeting ``tolerance``: the next size is predicted from the O(h^4)
+    error and then verified, from ``FIRST_NUM_KNOTS`` up to
+    ``MAX_NUM_KNOTS``. Each count grows by up to 2x to put knots on
+    ``breakpoints`` (``_aligned_num_knots``). Raises ``ValueError`` if
+    the error exceeds ``tolerance`` (e.g. a function that is not smooth)."""
+
+    def table_on(knots):
+        knots = _aligned_num_knots(upper, knots, breakpoints)
+        table = _hermite_table(fn, upper, knots, device)
+        return table, _relative_error(fn, table, upper)
+
+    knots = num_knots or FIRST_NUM_KNOTS
+    with torch.no_grad():
+        table, error = table_on(knots)
+        while num_knots is None and error > tolerance and knots < MAX_NUM_KNOTS:
+            predicted = knots * (error / tolerance) ** 0.25
+            knots = min(MAX_NUM_KNOTS, 1 << math.ceil(math.log2(predicted)))
+            previous = error
+            table, error = table_on(knots)
+            if error >= previous:  # at the float32 floor: more knots won't help
+                break
+    if error > tolerance:
+        raise ValueError(
+            f"Filter table error {error:.2e} exceeds {tolerance:.0e} "
+            f"with {knots} knots"
+        )
+    return table, error
 
 
 @triton.jit
