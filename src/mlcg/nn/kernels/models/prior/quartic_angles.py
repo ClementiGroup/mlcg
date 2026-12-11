@@ -182,13 +182,13 @@ def cpu_flash_quartic_angles(
             (slice(None),) + interaction_types
         ]  # [N_DEGS,T,T,T] -> [N_DEGS,E]
         v_0 = v_0[interaction_types]
-    distances = compute_angles_cos(pos, index_mapping)
-    ks = ks.to(distances.dtype)
-    v_0 = v_0.to(distances.dtype)
+    cosang = compute_angles_cos(pos, index_mapping)
+    ks = ks.to(cosang.dtype)
+    v_0 = v_0.to(cosang.dtype)
 
-    ey = torch.zeros_like(distances)
+    ey = torch.zeros_like(cosang)
     for ii in range(ks.shape[0], 0, -1):
-        ey = (ey + ks[ii - 1]) * distances
+        ey = (ey + ks[ii - 1]) * cosang
     ey = ey + v_0
 
     y = torch.zeros((num_graphs,), device=pos.device, dtype=pos.dtype)
@@ -276,9 +276,9 @@ def quartic_angles_pos_bwd_kernel(
     A = tl.sqrt(a2)
     Bn = tl.sqrt(b2)
 
-    invAB = 1.0 / tl.maximum(A * Bn, 1e-12)
-    invA2 = 1.0 / tl.maximum(a2, 1e-12)
-    invB2 = 1.0 / tl.maximum(b2, 1e-12)
+    invAB = tl.maximum(A * Bn, 1e-12).reciprocal()
+    invA2 = tl.maximum(a2, 1e-12).reciprocal()
+    invB2 = tl.maximum(b2, 1e-12).reciprocal()
     cosang = (dijx * dkjx + dijy * dkjy + dijz * dkjz) * invAB
 
     # dV/dc = sum_n n k_n c^(n-1)
