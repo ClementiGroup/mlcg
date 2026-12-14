@@ -4,6 +4,7 @@ from torch_geometric.utils import scatter
 
 
 from .base import _Prior
+from ..flash_models.path import flash_of
 from ...data import AtomicData, get_num_graphs
 from ...geometry.internal_coordinates import (
     compute_angles_raw,
@@ -164,6 +165,9 @@ class RestrictedQuartic(_Prior):
             populated with the predicted energies for each
             example/structure
         """
+        flash = flash_of(self)
+        if flash is not None and flash.handles(data):
+            return flash(self, data)
         mapping_batch = data.neighbor_list[self.name]["mapping_batch"]
         features = self.data2features(data).flatten()
         params = self.data2parameters(data)

@@ -8,17 +8,29 @@ from ...data import AtomicData, get_num_graphs
 from ..kernels.models.prior import (
     flash_dihedral,
     flash_harmonic_angles,
+    flash_harmonic_angles_raw,
     flash_harmonic_bonds,
+    flash_harmonic_impropers,
+    flash_periodic_angle,
     flash_repulsion,
+    flash_restricted_quartic,
+    flash_shifted_harmonic_angles_raw,
+    flash_shifted_harmonic_impropers,
 )
 from ..prior import (
+    CutoffRepulsion,
     Dihedral,
     GeneralAngles,
     GeneralBonds,
     HarmonicAngles,
     HarmonicBonds,
+    HarmonicImpropers,
+    PeriodicAngles,
     Repulsion,
+    RestrictedQuartic,
+    ShiftedHarmonicAnglesRaw,
 )
+from ..prior.harmonic import HarmonicAnglesRaw, ShiftedPeriodicHarmonicImpropers
 from .path import FlashPath, flash_path_for
 
 
@@ -69,6 +81,26 @@ class HarmonicAnglesFlash(HarmonicFlash):
     op = staticmethod(flash_harmonic_angles)
 
 
+@flash_path_for(HarmonicAnglesRaw)
+class HarmonicAnglesRawFlash(HarmonicFlash):
+    op = staticmethod(flash_harmonic_angles_raw)
+
+
+@flash_path_for(ShiftedHarmonicAnglesRaw)
+class ShiftedHarmonicAnglesRawFlash(HarmonicFlash):
+    op = staticmethod(flash_shifted_harmonic_angles_raw)
+
+
+@flash_path_for(HarmonicImpropers)
+class HarmonicImpropersFlash(HarmonicFlash):
+    op = staticmethod(flash_harmonic_impropers)
+
+
+@flash_path_for(ShiftedPeriodicHarmonicImpropers)
+class ShiftedPeriodicHarmonicImpropersFlash(HarmonicFlash):
+    op = staticmethod(flash_shifted_harmonic_impropers)
+
+
 @flash_path_for(Dihedral)
 class DihedralFlash(PriorFlash):
     """Flash path of :class:`~mlcg.nn.prior.fourier_series.Dihedral`."""
@@ -85,6 +117,13 @@ class DihedralFlash(PriorFlash):
         }
 
 
+@flash_path_for(PeriodicAngles)
+class PeriodicAnglesFlash(DihedralFlash):
+    """Flash path of :class:`~mlcg.nn.prior.fourier_series.PeriodicAngles`."""
+
+    op = staticmethod(flash_periodic_angle)
+
+
 @flash_path_for(Repulsion)
 class RepulsionFlash(PriorFlash):
     """Flash path of :class:`~mlcg.nn.prior.repulsion.Repulsion`."""
@@ -93,3 +132,23 @@ class RepulsionFlash(PriorFlash):
 
     def arguments(self, prior, data: AtomicData) -> dict:
         return {"sigma": prior.sigma}
+
+
+@flash_path_for(CutoffRepulsion)
+class CutoffRepulsionFlash(RepulsionFlash):
+    """Flash path of :class:`~mlcg.nn.prior.repulsion.CutoffRepulsion`."""
+
+    def arguments(self, prior, data: AtomicData) -> dict:
+        return {"sigma": prior.sigma, "cutoff": float(prior.cutoff)}
+
+
+@flash_path_for(RestrictedQuartic)
+class RestrictedQuarticFlash(PriorFlash):
+    """Flash path of
+    :class:`~mlcg.nn.prior.restricted_bending.RestrictedQuartic`."""
+
+    op = staticmethod(flash_restricted_quartic)
+
+    def arguments(self, prior, data: AtomicData) -> dict:
+        names = ("a", "b", "c", "d", "k", "v_0")
+        return {name: getattr(prior, name) for name in names}

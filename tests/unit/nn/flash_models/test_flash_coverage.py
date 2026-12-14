@@ -17,12 +17,21 @@ from mlcg.nn.cutoff import CosineCutoff, IdentityCutoff
 from mlcg.nn.flash_models import enable_flash_kernels, flash_of
 from mlcg.nn.flash_models.path import _PATHS
 from mlcg.nn.prior import (
+    CutoffRepulsion,
     Dihedral,
     GeneralAngles,
     GeneralBonds,
     HarmonicAngles,
     HarmonicBonds,
+    HarmonicImpropers,
+    PeriodicAngles,
     Repulsion,
+    RestrictedQuartic,
+)
+from mlcg.nn.prior.harmonic import (
+    HarmonicAnglesRaw,
+    ShiftedHarmonicAnglesRaw,
+    ShiftedPeriodicHarmonicImpropers,
 )
 from mlcg.nn.radial_basis import ExpNormalBasis
 from mlcg.nn.schnet import CFConv, RBFRegularizedSchNet, StandardSchNet
@@ -44,7 +53,64 @@ def case(*classes):
 GENERAL = {GeneralBonds: HarmonicBonds, GeneralAngles: HarmonicAngles}
 
 
+def harmonic(u):
+    return {"k": 1 + u(), "x_0": 2 * u()}
+
+
+def fourier(u):
+    return {"k1s": {"k1_1": u()}, "k2s": {"k2_1": u()}, "v_0": u()}
+
+
+def restricted(u):
+    coefficients = {key: u() for key in "abcd"}
+    return {**coefficients, "k": 0.1 + 0.1 * u(), "v_0": u()}
+
+
+def power(u):
+    return {"sigma": 1 + u()}
+
+
+# prior class -> (neighbour list, statistics of one bead-type tuple, kwargs);
+# the cutoff splits the pairs into inside and outside
+HANDMADE = {
+    HarmonicAnglesRaw: ("angles", harmonic, {"name": "angles"}),
+    ShiftedHarmonicAnglesRaw: ("angles", harmonic, {"name": "angles"}),
+    HarmonicImpropers: ("dihedrals", harmonic, {}),
+    ShiftedPeriodicHarmonicImpropers: ("dihedrals", harmonic, {}),
+    PeriodicAngles: ("angles", fourier, {}),
+    RestrictedQuartic: ("angles", restricted, {}),
+    CutoffRepulsion: ("repulsion", power, {"cutoff": 2.5}),
+}
+
+
+def handmade(prior_class):
+    neighbor_list, parameters, kwargs = HANDMADE[prior_class]
+    if neighbor_list == "repulsion":
+        built = {"collated_prior_data": repulsion_data()}
+    else:
+        built = _ASE_prior_model(sum_out=False)
+        # the noise leaves angles within 0.015 rad of 0, where the restricted
+        # potential diverges and the standard float32 forces are themselves
+        # further from float64 than the tolerance
+        data = built["collated_prior_data"]
+        pos = data.pos.view(built["num_examples"], -1, 3)
+        data.pos = (pos.mean(0) + 0.25 * (pos - pos.mean(0))).view(-1, 3)
+    data = built["collated_prior_data"]
+    generator = torch.Generator().manual_seed(0)
+    types = data.atom_types[data.neighbor_list[neighbor_list]["index_mapping"]]
+    statistics = {
+        key: parameters(lambda: torch.rand((), generator=generator).item())
+        for key in {tuple(t) for t in types.T.tolist()}
+    }
+    prior = prior_class(statistics, **kwargs)
+    for frame in (data, *built.get("data_list", ())):
+        frame.neighbor_list[prior.name] = frame.neighbor_list[neighbor_list]
+    return GradientsOut(prior), built
+
+
 def bonded(prior_class):
+    if prior_class in HANDMADE:
+        return handmade(prior_class)
     built = _ASE_prior_model(sum_out=False)
     model = built["model"][GENERAL.get(prior_class, prior_class).name]
     # a general prior of the same name takes the harmonic one's parameters
@@ -53,7 +119,7 @@ def bonded(prior_class):
     return model, built
 
 
-def repulsion():
+def repulsion_data():
     data = MolDatabase().collated_data
     data.neighbor_list = {
         Repulsion.name: atomic_data2neighbor_list(
@@ -64,6 +130,11 @@ def repulsion():
             nls_distance_method="torch",
         )
     }
+    return data
+
+
+def repulsion():
+    data = repulsion_data()
     statistics = compute_statistics(
         data,
         Repulsion.name,
@@ -76,24 +147,36 @@ def repulsion():
     return GradientsOut(Repulsion(statistics)), data
 
 
-for prior_class in (HarmonicBonds, HarmonicAngles, Dihedral, *GENERAL):
+for prior_class in (
+    HarmonicBonds,
+    HarmonicAngles,
+    Dihedral,
+    *GENERAL,
+    *HANDMADE,
+):
 
     @case(prior_class)
     def build(prior_class=prior_class):
         model, built = bonded(prior_class)
         return model, built["collated_prior_data"]
 
-    @case(getattr(specialize_prior, f"Static{prior_class.__name__}"))
-    def build(prior_class=prior_class):
-        model, built = bonded(prior_class)
-        model, frames = condense_all_priors_for_simulation(
-            SumOut(torch.nn.ModuleDict({model.name: model})),
-            built["data_list"],
-        )
-        data, _, _ = collate(
-            type(frames[0]), data_list=frames, increment=True, add_batch=True
-        )
-        return model, data
+    static = getattr(specialize_prior, f"Static{prior_class.__name__}", None)
+    if static:
+
+        @case(static)
+        def build(prior_class=prior_class):
+            model, built = bonded(prior_class)
+            model, frames = condense_all_priors_for_simulation(
+                SumOut(torch.nn.ModuleDict({model.name: model})),
+                built["data_list"],
+            )
+            data, _, _ = collate(
+                type(frames[0]),
+                data_list=frames,
+                increment=True,
+                add_batch=True,
+            )
+            return model, data
 
 
 case(Repulsion)(repulsion)
@@ -156,6 +239,30 @@ def test_flash_matches_standard(cls, device):
     assert not any(flash_of(m) is not None for m in model.modules())
     standard, fast = outputs(model, data), outputs(flash, data)
     assert standard
+    for key, value in standard.items():
+        tolerance = {"rtol": 1e-5, "atol": 1e-4} if "forces" in key else {}
+        torch.testing.assert_close(fast[key], value, **tolerance)
+
+
+# one class per prior kernel file and option not compiled in
+# tests/unit/nn/kernels/models/test_priors.py
+COMPILED = (
+    ShiftedHarmonicAnglesRaw,
+    ShiftedPeriodicHarmonicImpropers,
+    specialize_prior.StaticHarmonicImpropers,
+    PeriodicAngles,
+    RestrictedQuartic,
+    CutoffRepulsion,
+)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA")
+@pytest.mark.parametrize("cls", COMPILED, ids=lambda cls: cls.__name__)
+def test_compiled_flash_matches_standard(cls):
+    model, data = CASES[cls]()
+    model, data = model.eval().to("cuda"), data.to("cuda")
+    flash = torch.compile(enable_flash_kernels(copy.deepcopy(model)))
+    standard, fast = outputs(model, data), outputs(flash, data)
     for key, value in standard.items():
         tolerance = {"rtol": 1e-5, "atol": 1e-4} if "forces" in key else {}
         torch.testing.assert_close(fast[key], value, **tolerance)

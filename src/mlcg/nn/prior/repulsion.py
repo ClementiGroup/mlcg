@@ -278,6 +278,9 @@ class CutoffRepulsion(Repulsion):
             example/structure
         """
 
+        flash = flash_of(self)
+        if flash is not None and flash.handles(data):
+            return flash(self, data)
         features = self.data2features(data)
         # filter all distances that are larger than the cutoff
         mask = features < self.cutoff

@@ -543,6 +543,9 @@ class ShiftedPeriodicHarmonicImpropers(Harmonic):
         )
 
     def forward(self, data: AtomicData) -> AtomicData:
+        flash = flash_of(self)
+        if flash is not None and flash.handles(data):
+            return flash(self, data)
         mapping_batch = data.neighbor_list[self.name]["mapping_batch"]
         params = self.data2parameters(data)
         features = self.data2features(data).flatten()

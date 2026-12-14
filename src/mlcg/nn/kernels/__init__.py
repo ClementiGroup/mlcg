@@ -6,8 +6,14 @@ from .models import (
     tabulated_cfconv,
     flash_dihedral,
     flash_harmonic_angles,
+    flash_harmonic_angles_raw,
     flash_harmonic_bonds,
+    flash_harmonic_impropers,
+    flash_periodic_angle,
     flash_repulsion,
+    flash_restricted_quartic,
+    flash_shifted_harmonic_angles_raw,
+    flash_shifted_harmonic_impropers,
 )
 
 __all__ = [
@@ -20,6 +26,12 @@ __all__ = [
     "tabulated_cfconv",
     "flash_dihedral",
     "flash_harmonic_angles",
+    "flash_harmonic_angles_raw",
     "flash_harmonic_bonds",
+    "flash_harmonic_impropers",
+    "flash_periodic_angle",
     "flash_repulsion",
+    "flash_restricted_quartic",
+    "flash_shifted_harmonic_angles_raw",
+    "flash_shifted_harmonic_impropers",
 ]
