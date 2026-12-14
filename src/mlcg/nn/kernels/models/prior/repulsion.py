@@ -1,70 +1,60 @@
+from typing import Optional
+
 import torch
 from ..._triton import tl, triton
 from torch.library import triton_op, wrap_triton
-from torch_geometric.utils import scatter
 
 from ...utils import ensure_contiguous
 from .....geometry import compute_distances
 from .....utils import sum_per_graph
-
-
-@triton.autotune(
-    configs=[
-        triton.Config({"BLOCK": 64}, num_warps=2),
-        triton.Config({"BLOCK": 128}, num_warps=4),
-        triton.Config({"BLOCK": 256}, num_warps=4),
-        triton.Config({"BLOCK": 512}, num_warps=8),
-        triton.Config({"BLOCK": 1024}, num_warps=8),
-    ],
-    key=[],
+from .coordinate import add_coordinate_gradient, coordinate
+from .utils import (
+    BLOCK_CONFIGS,
+    block_offsets,
+    grid,
+    load_graph_gradient,
+    per_interaction,
+    register_pos_backward,
+    shifted_force,
 )
+
+
 @triton.jit
-def repulsion_edge_fwd_kernel(
-    pos_ptr,  # *fp16/fp32, [N,3]
-    index_mapping_ptr,  # *i32,       [2, E]
-    sigma_ptr,  # *fp16/fp32, [E]
-    eedge_ptr,  # *fp32,      [E]
+def power_law(sigma, q):
+    r""":math:`f(q) = (\sigma / q)^6`."""
+    x = sigma / q
+    x = x * x
+    return x * x * x
+
+
+@triton.autotune(configs=BLOCK_CONFIGS, key=[])
+@triton.jit
+def repulsion_fwd_kernel(
+    pos_ptr,  # *fp32/fp64, [N, 3]
+    index_mapping_ptr,  # *i32/i64, [2, E]
+    sigma_ptr,  # *fp32/fp64, [E]
+    energy_ptr,  # *fp32, [E] (written)
     E,
     eps: tl.constexpr,
+    cutoff,
+    CUTOFF: tl.constexpr,
     BLOCK: tl.constexpr,
 ):
-    """Compute per-edge repulsion energy from atomic positions and types."""
-    pid = tl.program_id(0)
-    blk_idx = pid * BLOCK + tl.arange(0, BLOCK)
-    mask = blk_idx < E
-
-    off_i = blk_idx
-    off_j = blk_idx + E
-    i = tl.load(index_mapping_ptr + off_i, mask=mask, other=0).to(
-        tl.int32
-    )  # FIXME: indeces are int64 do we want them in int32?
-    j = tl.load(index_mapping_ptr + off_j, mask=mask, other=0).to(tl.int32)
-
-    sig = tl.load(sigma_ptr + blk_idx, mask=mask, other=0.0).to(tl.float32)
-
-    # positions
-    i3 = i * 3
-    j3 = j * 3
-    xi0 = tl.load(pos_ptr + i3 + 0, mask=mask, other=0.0).to(tl.float32)
-    xi1 = tl.load(pos_ptr + i3 + 1, mask=mask, other=0.0).to(tl.float32)
-    xi2 = tl.load(pos_ptr + i3 + 2, mask=mask, other=0.0).to(tl.float32)
-    xj0 = tl.load(pos_ptr + j3 + 0, mask=mask, other=0.0).to(tl.float32)
-    xj1 = tl.load(pos_ptr + j3 + 1, mask=mask, other=0.0).to(tl.float32)
-    xj2 = tl.load(pos_ptr + j3 + 2, mask=mask, other=0.0).to(tl.float32)
-
-    dx0 = xi0 - xj0
-    dx1 = xi1 - xj1
-    dx2 = xi2 - xj2
-
-    r2 = dx0 * dx0 + dx1 * dx1 + dx2 * dx2
-    inv_r2 = 1.0 / (r2 + eps)
-    inv_r6 = inv_r2 * inv_r2 * inv_r2
-
-    sig6 = sig * sig
-    sig6 = sig6 * sig6 * sig6
-
-    e = sig6 * inv_r6
-    tl.store(eedge_ptr + blk_idx, e, mask=mask)
+    r""":math:`E_{ij} = f(q_{ij}) = (\sigma / q_{ij})^6` on the safe distance
+    :math:`q = \sqrt{r^2 + \epsilon}` (:func:`~.coordinate.coordinate`), cut
+    at ``cutoff`` with :func:`~.utils.shifted_force` if ``CUTOFF``."""
+    offs, mask = block_offsets(E, BLOCK)
+    sigma = tl.load(sigma_ptr + offs, mask=mask, other=0.0).to(tl.float32)
+    q = coordinate(
+        pos_ptr, index_mapping_ptr, offs, mask, E, "safe_distance", eps
+    )
+    energy = power_law(sigma, q)
+    if CUTOFF:
+        f_c = power_law(sigma, cutoff)
+        energy, _ = shifted_force(
+            energy, -6 * energy / q, f_c, -6 * f_c / cutoff, q, cutoff
+        )
+    tl.store(energy_ptr + offs, energy, mask=mask)
 
 
 @triton_op("mlcg_kernels::flash_repulsion", mutates_args={})
@@ -77,206 +67,97 @@ def flash_repulsion(
     sigma: torch.Tensor,
     num_graphs: int,
     eps: float = 1e-12,
+    cutoff: Optional[float] = None,
 ) -> torch.Tensor:
-    r"""Compute repulsion energy per graph using a Triton fused energy kernel.
-
-    The repulsion energy for each pair of atoms i,j is given by:
-
-    $$ E_{ij} = \left( \frac{\sigma_{t_i t_j}}{r_{ij}} \right)^6 $$
-
-    where $t_i$ is the atom type of atom i, $\sigma_{t_i t_j}$ is the repulsion parameter,
-    and $r_{ij}$ is the distance between atoms i and j.
-
-    The total energy per graph is the sum over all pairs in that graph.
-    """
+    r"""Repulsion energy per graph,
+    :math:`E_g = \sum_{(i,j) \in g} f(q_{ij})`,
+    :math:`f(q) = (\sigma_{ij} / q)^6` on the safe distance
+    :math:`q = \sqrt{r^2 + \epsilon}`, with ``sigma`` a per-type table
+    ``[T, T]`` or per-pair values ``[E]``. With a ``cutoff`` :math:`r_c`,
+    :math:`f(q) - f(r_c) - (q - r_c) f'(r_c)` for :math:`q < r_c` and 0
+    beyond."""
+    if sigma.ndim != 1:
+        (sigma,) = per_interaction(atom_types, index_mapping, sigma)
     E = index_mapping.shape[1]
-
-    eedge = torch.empty(
-        (E,), device=pos.device, dtype=torch.float32
-    ).contiguous()
-    if not (sigma.ndim == 1):
-        interaction_types = tuple(
-            atom_types[index_mapping[ii]] for ii in range(2)
-        )
-        sigma = sigma[interaction_types]
-
-    wrap_triton(repulsion_edge_fwd_kernel)[
-        lambda meta: (triton.cdiv(E, meta["BLOCK"]),)
-    ](
+    energy = torch.empty(E, device=pos.device, dtype=torch.float32)
+    wrap_triton(repulsion_fwd_kernel)[grid(E)](
         pos,
         index_mapping,
         sigma,
-        eedge,
-        E=E,
+        energy,
+        E,
         eps=eps,
+        cutoff=0.0 if cutoff is None else cutoff,
+        CUTOFF=cutoff is not None,
     )
-
-    return sum_per_graph(eedge, mapping_batch, num_graphs)
-
-
-def setup_context_flash_repulsion(ctx, inputs, output):
-    # Save for backward (only what we need for grad w.r.t pos)
-    (
-        pos,
-        atom_types,
-        index_mapping,
-        mapping_batch,
-        sigma,
-        num_graphs,
-        eps,
-    ) = inputs
-    ctx.save_for_backward(pos, atom_types, index_mapping, mapping_batch, sigma)
-    ctx.num_graphs = num_graphs
-    ctx.eps = eps
-
-
-def backward_flash_repulsion(ctx, grad_y):
-    (
-        pos,
-        atom_types,
-        index_mapping,
-        mapping_batch,
-        sigma,
-    ) = ctx.saved_tensors
-
-    grad_pos = None
-
-    if ctx.needs_input_grad[0]:
-        grad_pos = repulsion_pos_bwd(
-            pos,
-            atom_types,
-            index_mapping,
-            mapping_batch,
-            sigma,
-            grad_y,
-            ctx.num_graphs,
-            ctx.eps,
-        )
-
-    return grad_pos, None, None, None, None, None, None
-
-
-flash_repulsion.register_autograd(
-    backward_flash_repulsion,
-    setup_context=setup_context_flash_repulsion,
-)
+    return sum_per_graph(energy, mapping_batch, num_graphs)
 
 
 @flash_repulsion.register_kernel("cpu")
 def cpu_flash_repulsion(
-    pos: torch.Tensor,
-    atom_types: torch.Tensor,
-    index_mapping: torch.Tensor,
-    mapping_batch: torch.Tensor,
-    sigma: torch.Tensor,
-    num_graphs: int,
-    eps: float = 1e-12,
-) -> torch.Tensor:
-    """CPU reference implementation for repulsion energy aggregation."""
-    if not (sigma.ndim == 1):
-        interaction_types = tuple(
-            atom_types[index_mapping[ii]] for ii in range(2)
-        )
-        sigma = sigma[interaction_types]
+    pos,
+    atom_types,
+    index_mapping,
+    mapping_batch,
+    sigma,
+    num_graphs,
+    eps=1e-12,
+    cutoff=None,
+):
+    r""":func:`flash_repulsion` in torch, :math:`f(r) = (\sigma / r)^6`."""
+    if sigma.ndim != 1:
+        (sigma,) = per_interaction(atom_types, index_mapping, sigma)
+    r = compute_distances(pos, index_mapping)
+    energy = (sigma / r) ** 6
+    if cutoff is not None:
+        f_c = (sigma / cutoff) ** 6
+        energy = energy - f_c + (r - cutoff) * 6 * f_c / cutoff
+        energy = torch.where(r < cutoff, energy, 0.0)
+    return sum_per_graph(energy, mapping_batch, num_graphs)
 
-    distances = compute_distances(pos, index_mapping)
-    special = sigma / distances
-    y_edge = torch.pow(special, 6)
-    return sum_per_graph(y_edge, mapping_batch, num_graphs)
 
-
-@triton.autotune(
-    configs=[
-        triton.Config({"BLOCK": 64}, num_warps=2),
-        triton.Config({"BLOCK": 128}, num_warps=4),
-        triton.Config({"BLOCK": 256}, num_warps=4),
-        triton.Config({"BLOCK": 512}, num_warps=8),
-        triton.Config({"BLOCK": 1024}, num_warps=8),
-    ],
-    key=[],
-    reset_to_zero=["grad_pos_ptr"],
-)
+@triton.autotune(configs=BLOCK_CONFIGS, key=[], reset_to_zero=["grad_pos_ptr"])
 @triton.jit
 def repulsion_pos_bwd_kernel(
-    pos_ptr,  # *fp16/fp32, [N,3] (read)
-    index_mapping_ptr,  # *i32,       [2,E]
-    mapping_batch_ptr,  # *i32/i64,   [E]
-    sigma_ptr,  # *fp16/fp32, [E]
-    grad_y_ptr,  # *fp32,      [B]
-    grad_pos_ptr,  # *fp32,      [N,3] (atomic add)
+    pos_ptr,  # *fp32/fp64, [N, 3]
+    index_mapping_ptr,  # *i32/i64, [2, E]
+    mapping_batch_ptr,  # *i32/i64, [E]
+    sigma_ptr,  # *fp32/fp64, [E]
+    grad_y_ptr,  # *fp32/fp64, [B]
+    grad_pos_ptr,  # *fp32/fp64, [N, 3]
     E,
-    B,
     eps: tl.constexpr,
-    BATCH_DTYPE: tl.constexpr,  # 32 or 64
+    cutoff,
+    CUTOFF: tl.constexpr,
     BLOCK: tl.constexpr,
 ):
-    """Compute gradients of repulsion energy with respect to atomic positions."""
-    pid = tl.program_id(0)
-    blk_idx = pid * BLOCK + tl.arange(0, BLOCK)
-    mask = blk_idx < E
-
-    off_i = blk_idx
-    off_j = blk_idx + E
-    i = tl.load(index_mapping_ptr + off_i, mask=mask, other=0).to(
-        tl.int32
-    )  # FIXME: indeces are int64 do we want them in int32?
-    j = tl.load(index_mapping_ptr + off_j, mask=mask, other=0).to(tl.int32)
-
-    # grad multiplier per edge from upstream grad_y[batch]
-    if BATCH_DTYPE == 32:
-        b = tl.load(mapping_batch_ptr + blk_idx, mask=mask, other=0).to(
-            tl.int32
-        )
-    else:
-        b = tl.load(mapping_batch_ptr + blk_idx, mask=mask, other=0).to(
-            tl.int64
-        )
-    gy = tl.load(grad_y_ptr + b, mask=mask & (b >= 0) & (b < B), other=0.0).to(
-        tl.float32
+    r""":math:`\partial E_{ij}/\partial\mathbf{r}_a = f'(q_{ij})\,\partial
+    q_{ij}/\partial\mathbf{r}_a` for :math:`a = i, j`, with
+    :math:`f'(q) = -6 f(q)/q`, minus :math:`f'(r_c)` inside the cutoff if
+    ``CUTOFF``."""
+    offs, mask = block_offsets(E, BLOCK)
+    sigma = tl.load(sigma_ptr + offs, mask=mask, other=0.0).to(tl.float32)
+    q = coordinate(
+        pos_ptr, index_mapping_ptr, offs, mask, E, "safe_distance", eps
     )
-
-    sig = tl.load(sigma_ptr + blk_idx, mask=mask, other=0.0).to(tl.float32)
-
-    # positions
-    i3 = i * 3
-    j3 = j * 3
-    xi = tl.load(pos_ptr + i3 + 0, mask=mask, other=0.0).to(tl.float32)
-    yi = tl.load(pos_ptr + i3 + 1, mask=mask, other=0.0).to(tl.float32)
-    zi = tl.load(pos_ptr + i3 + 2, mask=mask, other=0.0).to(tl.float32)
-    xj = tl.load(pos_ptr + j3 + 0, mask=mask, other=0.0).to(tl.float32)
-    yj = tl.load(pos_ptr + j3 + 1, mask=mask, other=0.0).to(tl.float32)
-    zj = tl.load(pos_ptr + j3 + 2, mask=mask, other=0.0).to(tl.float32)
-
-    dx = xi - xj
-    dy = yi - yj
-    dz = zi - zj
-
-    r2 = dx * dx + dy * dy + dz * dz
-    inv_r2 = 1.0 / (r2 + eps)
-    inv_r4 = inv_r2 * inv_r2
-    inv_r8 = inv_r4 * inv_r4  # (r^2)^-4
-
-    # sig^6
-    sig6 = sig * sig
-    sig6 = sig6 * sig6 * sig
-    sig6 = sig6 * sig
-
-    # dE/dxi = (-6 * sig^6 * (r^2)^-4) * dx
-    scale = (-6.0) * sig6 * inv_r8
-    scale = scale * gy
-
-    gx = scale * dx
-    gy = scale * dy
-    gz = scale * dz
-
-    # atomic add to grad_pos for i and j
-    tl.atomic_add(grad_pos_ptr + i3 + 0, gx, mask=mask)
-    tl.atomic_add(grad_pos_ptr + i3 + 1, gy, mask=mask)
-    tl.atomic_add(grad_pos_ptr + i3 + 2, gz, mask=mask)
-
-    tl.atomic_add(grad_pos_ptr + j3 + 0, -gx, mask=mask)
-    tl.atomic_add(grad_pos_ptr + j3 + 1, -gy, mask=mask)
-    tl.atomic_add(grad_pos_ptr + j3 + 2, -gz, mask=mask)
+    f = power_law(sigma, q)
+    slope = -6 * f / q
+    if CUTOFF:
+        f_c = power_law(sigma, cutoff)
+        _, slope = shifted_force(f, slope, f_c, -6 * f_c / cutoff, q, cutoff)
+    s = load_graph_gradient(grad_y_ptr, mapping_batch_ptr, offs, mask)
+    s = s * slope
+    add_coordinate_gradient(
+        grad_pos_ptr,
+        pos_ptr,
+        index_mapping_ptr,
+        offs,
+        mask,
+        E,
+        s,
+        "safe_distance",
+        eps,
+    )
 
 
 @triton_op("mlcg_kernels::repulsion_pos_bwd", mutates_args={})
@@ -290,78 +171,197 @@ def repulsion_pos_bwd(
     grad_y: torch.Tensor,
     num_graphs: int,
     eps: float = 1e-12,
+    cutoff: Optional[float] = None,
 ) -> torch.Tensor:
-    r"""Compute position gradients for repulsion energy using Triton.
-
-    The gradient with respect to position is:
-
-    $$ \frac{\partial E_{ij}}{\partial \mathbf{r}_i} = -6 \left( \frac{\sigma_{t_i t_j}}{r_{ij}} \right)^6 \frac{\mathbf{r}_i - \mathbf{r}_j}{r_{ij}^8} $$
-    """
-    grad_pos = torch.zeros_like(pos).contiguous()
-
+    r"""Gradient of :func:`flash_repulsion` w.r.t. ``pos``,
+    :math:`\sum_g \bar{E}_g \partial E_g/\partial\mathbf{r}` with
+    :math:`\bar{E}_g` = ``grad_y``."""
+    if sigma.ndim != 1:
+        (sigma,) = per_interaction(atom_types, index_mapping, sigma)
     E = index_mapping.shape[1]
-
-    if not (sigma.ndim == 1):
-        interaction_types = tuple(
-            atom_types[index_mapping[ii]] for ii in range(2)
-        )
-        sigma = sigma[interaction_types]
-
-    wrap_triton(repulsion_pos_bwd_kernel)[
-        lambda meta: (triton.cdiv(E, meta["BLOCK"]),)
-    ](
+    grad_pos = torch.zeros_like(pos)
+    wrap_triton(repulsion_pos_bwd_kernel)[grid(E)](
         pos,
         index_mapping,
         mapping_batch,
         sigma,
         grad_y,
         grad_pos,
-        E=E,
-        B=num_graphs,
+        E,
         eps=eps,
-        BATCH_DTYPE=32 if mapping_batch.dtype == torch.int32 else 64,
+        cutoff=0.0 if cutoff is None else cutoff,
+        CUTOFF=cutoff is not None,
     )
     return grad_pos
 
 
-@repulsion_pos_bwd.register_kernel("cpu")
-def cpu_repulsion_pos_bwd(
+register_pos_backward(flash_repulsion, repulsion_pos_bwd, cpu_flash_repulsion)
+
+
+@triton.jit
+def exponential(alpha, r_0, q):
+    r""":math:`f(q) = (6/\alpha) \exp(\alpha (1 - q/r_0))`."""
+    return 6 / alpha * tl.exp(alpha * (1 - q / r_0))
+
+
+@triton.autotune(configs=BLOCK_CONFIGS, key=[])
+@triton.jit
+def exp_repulsion_fwd_kernel(
+    pos_ptr,  # *fp32/fp64, [N, 3]
+    index_mapping_ptr,  # *i32/i64, [2, E]
+    alpha_ptr,  # *fp32/fp64, [E]
+    r_0_ptr,  # *fp32/fp64, [E]
+    energy_ptr,  # *fp32, [E] (written)
+    E,
+    cutoff,
+    CUTOFF: tl.constexpr,
+    BLOCK: tl.constexpr,
+):
+    r""":math:`E_{ij} = f(r_{ij}) = (6/\alpha) \exp(\alpha (1 - r_{ij}/r_0))`,
+    cut at ``cutoff`` with :func:`~.utils.shifted_force` if ``CUTOFF``."""
+    offs, mask = block_offsets(E, BLOCK)
+    alpha = tl.load(alpha_ptr + offs, mask=mask, other=0.0).to(tl.float32)
+    r_0 = tl.load(r_0_ptr + offs, mask=mask, other=0.0).to(tl.float32)
+    q = coordinate(pos_ptr, index_mapping_ptr, offs, mask, E, "distance")
+    energy = exponential(alpha, r_0, q)
+    if CUTOFF:
+        f_c = exponential(alpha, r_0, cutoff)
+        energy, _ = shifted_force(
+            energy, -alpha / r_0 * energy, f_c, -alpha / r_0 * f_c, q, cutoff
+        )
+    tl.store(energy_ptr + offs, energy, mask=mask)
+
+
+@triton_op("mlcg_kernels::flash_exp_repulsion", mutates_args={})
+@ensure_contiguous
+def flash_exp_repulsion(
     pos: torch.Tensor,
     atom_types: torch.Tensor,
     index_mapping: torch.Tensor,
     mapping_batch: torch.Tensor,
-    sigma: torch.Tensor,
+    alpha: torch.Tensor,
+    r_0: torch.Tensor,
+    num_graphs: int,
+    cutoff: Optional[float] = None,
+) -> torch.Tensor:
+    r"""Exponential repulsion energy per graph,
+    :math:`E_g = \sum_{(i,j) \in g} f(r_{ij})`,
+    :math:`f(r) = (6/\alpha_{ij}) \exp(\alpha_{ij} (1 - r/r_{0,ij}))`, with
+    ``alpha``, ``r_0`` per-type tables ``[T, T]`` or per-pair values
+    ``[E]``. With a ``cutoff`` :math:`r_c`,
+    :math:`f(r) - f(r_c) - (r - r_c) f'(r_c)` for :math:`r < r_c` and 0
+    beyond."""
+    if alpha.ndim != 1:
+        alpha, r_0 = per_interaction(atom_types, index_mapping, alpha, r_0)
+    E = index_mapping.shape[1]
+    energy = torch.empty(E, device=pos.device, dtype=torch.float32)
+    wrap_triton(exp_repulsion_fwd_kernel)[grid(E)](
+        pos,
+        index_mapping,
+        alpha,
+        r_0,
+        energy,
+        E,
+        cutoff=0.0 if cutoff is None else cutoff,
+        CUTOFF=cutoff is not None,
+    )
+    return sum_per_graph(energy, mapping_batch, num_graphs)
+
+
+@flash_exp_repulsion.register_kernel("cpu")
+def cpu_flash_exp_repulsion(
+    pos,
+    atom_types,
+    index_mapping,
+    mapping_batch,
+    alpha,
+    r_0,
+    num_graphs,
+    cutoff=None,
+):
+    r""":func:`flash_exp_repulsion` in torch,
+    :math:`f(r) = (6/\alpha) \exp(\alpha (1 - r/r_0))`."""
+    if alpha.ndim != 1:
+        alpha, r_0 = per_interaction(atom_types, index_mapping, alpha, r_0)
+    r = compute_distances(pos, index_mapping)
+    energy = 6 / alpha * torch.exp(alpha * (1 - r / r_0))
+    if cutoff is not None:
+        f_c = 6 / alpha * torch.exp(alpha * (1 - cutoff / r_0))
+        energy = energy - f_c + (r - cutoff) * alpha / r_0 * f_c
+        energy = torch.where(r < cutoff, energy, 0.0)
+    return sum_per_graph(energy, mapping_batch, num_graphs)
+
+
+@triton.autotune(configs=BLOCK_CONFIGS, key=[], reset_to_zero=["grad_pos_ptr"])
+@triton.jit
+def exp_repulsion_pos_bwd_kernel(
+    pos_ptr,  # *fp32/fp64, [N, 3]
+    index_mapping_ptr,  # *i32/i64, [2, E]
+    mapping_batch_ptr,  # *i32/i64, [E]
+    alpha_ptr,  # *fp32/fp64, [E]
+    r_0_ptr,  # *fp32/fp64, [E]
+    grad_y_ptr,  # *fp32/fp64, [B]
+    grad_pos_ptr,  # *fp32/fp64, [N, 3]
+    E,
+    cutoff,
+    CUTOFF: tl.constexpr,
+    BLOCK: tl.constexpr,
+):
+    r""":math:`\partial E_{ij}/\partial\mathbf{r}_a = f'(r_{ij})\,\partial
+    r_{ij}/\partial\mathbf{r}_a` for :math:`a = i, j`, with
+    :math:`f'(r) = -(\alpha/r_0) f(r)`, minus :math:`f'(r_c)` inside the
+    cutoff if ``CUTOFF``."""
+    offs, mask = block_offsets(E, BLOCK)
+    alpha = tl.load(alpha_ptr + offs, mask=mask, other=0.0).to(tl.float32)
+    r_0 = tl.load(r_0_ptr + offs, mask=mask, other=0.0).to(tl.float32)
+    q = coordinate(pos_ptr, index_mapping_ptr, offs, mask, E, "distance")
+    f = exponential(alpha, r_0, q)
+    slope = -alpha / r_0 * f
+    if CUTOFF:
+        f_c = exponential(alpha, r_0, cutoff)
+        _, slope = shifted_force(f, slope, f_c, -alpha / r_0 * f_c, q, cutoff)
+    s = load_graph_gradient(grad_y_ptr, mapping_batch_ptr, offs, mask)
+    s = s * slope
+    add_coordinate_gradient(
+        grad_pos_ptr, pos_ptr, index_mapping_ptr, offs, mask, E, s, "distance"
+    )
+
+
+@triton_op("mlcg_kernels::exp_repulsion_pos_bwd", mutates_args={})
+@ensure_contiguous
+def exp_repulsion_pos_bwd(
+    pos: torch.Tensor,
+    atom_types: torch.Tensor,
+    index_mapping: torch.Tensor,
+    mapping_batch: torch.Tensor,
+    alpha: torch.Tensor,
+    r_0: torch.Tensor,
     grad_y: torch.Tensor,
     num_graphs: int,
-    eps: float = 1e-12,
+    cutoff: Optional[float] = None,
 ) -> torch.Tensor:
-    """CPU reference backward implementation for repulsion position gradients."""
+    r"""Gradient of :func:`flash_exp_repulsion` w.r.t. ``pos``,
+    :math:`\sum_g \bar{E}_g \partial E_g/\partial\mathbf{r}` with
+    :math:`\bar{E}_g` = ``grad_y``."""
+    if alpha.ndim != 1:
+        alpha, r_0 = per_interaction(atom_types, index_mapping, alpha, r_0)
+    E = index_mapping.shape[1]
     grad_pos = torch.zeros_like(pos)
-
-    if not (sigma.ndim == 1):
-        interaction_types = tuple(
-            atom_types[index_mapping[ii]] for ii in range(2)
-        )
-        sig = sigma[interaction_types]
-
-    i = index_mapping[0].long()
-    j = index_mapping[1].long()
-    b = mapping_batch.long()
-
-    dx = pos[i] - pos[j]  # [E, 3]
-    r2 = (dx * dx).sum(dim=1)  # [E]
-
-    inv_r2 = 1.0 / (r2 + eps)
-    inv_r8 = inv_r2 * inv_r2 * inv_r2 * inv_r2  # (r^2+eps)^-4
-
-    sig6 = sig**6
-    gy = grad_y[b]  # [E]
-
-    scale = (-6.0) * sig6 * inv_r8 * gy  # [E]
-
-    g = scale.unsqueeze(1) * dx  # [E, 3]
-
-    grad_pos.index_add_(0, i, g)
-    grad_pos.index_add_(0, j, -g)
-
+    wrap_triton(exp_repulsion_pos_bwd_kernel)[grid(E)](
+        pos,
+        index_mapping,
+        mapping_batch,
+        alpha,
+        r_0,
+        grad_y,
+        grad_pos,
+        E,
+        cutoff=0.0 if cutoff is None else cutoff,
+        CUTOFF=cutoff is not None,
+    )
     return grad_pos
+
+
+register_pos_backward(
+    flash_exp_repulsion, exp_repulsion_pos_bwd, cpu_flash_exp_repulsion
+)

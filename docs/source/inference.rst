@@ -94,11 +94,18 @@ the inference state, freezes the copy in eval mode, compiles it (with
        model without tables, or a very large system in the neighbour
        search's checked mode) runs without the graph, with a warning.
    * - prior kernels
-     - Harmonic bonds and angles, repulsion and dihedrals use fused
-       kernels. With ``specialize_priors`` (simulations) their parameters
-       are also gathered per interaction once, for the molecule simulated.
-     - Periodic data runs the standard prior code; other priors keep
-       their standard code.
+     - Every prior of :mod:`mlcg.nn.prior` but the two named on the right
+       uses a fused kernel: harmonic
+       bonds, angles (cosine, raw and shifted raw) and impropers
+       (shifted or not), general bonds and angles, dihedrals, periodic
+       angles, quartic bonds, angles and raw angles, restricted bending,
+       and the repulsions (power law and exponential, with or without a
+       cutoff, scaled). With ``specialize_priors`` (simulations) the
+       parameters of the specialised priors are also gathered per
+       interaction once, for the molecule simulated.
+     - Periodic data runs the standard prior code. ``FastCutoffRepulsion``
+       and ``FastCutoffExpRepulsion``, which share the network's neighbour
+       list, keep their standard code.
 
 Measured on an RTX 3090 with the production 5-bead and Cα SchNet models:
 inside OpenMM, the step with ``flash=True`` is 4.3–6.5× faster than with

@@ -278,6 +278,9 @@ class CutoffRepulsion(Repulsion):
             example/structure
         """
 
+        flash = flash_of(self)
+        if flash is not None and flash.handles(data):
+            return flash(self, data)
         features = self.data2features(data)
         # filter all distances that are larger than the cutoff
         mask = features < self.cutoff
@@ -391,6 +394,9 @@ class ExpRepulsion(_Prior):
             example/structure
         """
 
+        flash = flash_of(self)
+        if flash is not None and flash.handles(data):
+            return flash(self, data)
         mapping = data.neighbor_list[self.name]["index_mapping"]
         mapping_batch = data.neighbor_list[self.name]["mapping_batch"]
         interaction_types = tuple(
@@ -474,6 +480,9 @@ class CutoffExpRepulsion(ExpRepulsion):
             example/structure
         """
 
+        flash = flash_of(self)
+        if flash is not None and flash.handles(data):
+            return flash(self, data)
         features = self.data2features(data)
         # filter all distances that are larger than the cutoff
         mask = features < self.cutoff
