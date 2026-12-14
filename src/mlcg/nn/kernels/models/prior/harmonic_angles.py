@@ -1,83 +1,48 @@
+r"""Harmonic angle prior, :math:`E = k (\cos\theta - x_0)^2` on the angle
+:math:`\theta_{ijk}` of three beads (:func:`~.utils.cos_angle`)."""
+
 import torch
 from ..._triton import tl, triton
 from torch.library import triton_op, wrap_triton
 
 from ...utils import ensure_contiguous
 from .....geometry import compute_angles_cos
-
-
-@triton.autotune(
-    configs=[
-        triton.Config({"BLOCK": 64}, num_warps=2),
-        triton.Config({"BLOCK": 128}, num_warps=4),
-        triton.Config({"BLOCK": 256}, num_warps=4),
-        triton.Config({"BLOCK": 512}, num_warps=8),
-        triton.Config({"BLOCK": 1024}, num_warps=8),
-    ],
-    key=[],
+from .utils import (
+    BLOCK_CONFIGS,
+    add_gradient,
+    block_offsets,
+    cos_angle,
+    cos_angle_grad,
+    grid,
+    load_atom,
+    load_graph_gradient,
+    per_graph,
+    per_interaction,
+    register_pos_backward,
 )
+
+
+@triton.autotune(configs=BLOCK_CONFIGS, key=[])
 @triton.jit
-def harmonic_angles_edge_fwd_kernel(
-    pos_ptr,  # *fp16/fp32, [N,3]
-    index_mapping_ptr,  # *i32,       [3,E]
-    k_ptr,
-    x_ptr,  # *fp16/fp32, [T,T]
-    eedge_ptr,  # *fp32,      [E]
+def harmonic_angles_fwd_kernel(
+    pos_ptr,  # *fp32/fp64, [N, 3]
+    index_mapping_ptr,  # *i32/i64, [3, E]
+    k_ptr,  # *fp32/fp64, [E]
+    x_0_ptr,  # *fp32/fp64, [E]
+    energy_ptr,  # *fp32, [E] (written)
     E,
     BLOCK: tl.constexpr,
 ):
-    pid = tl.program_id(0)
-    blk_idx = pid * BLOCK + tl.arange(0, BLOCK)
-    mask = blk_idx < E
-
-    off_i = blk_idx
-    off_j = blk_idx + E
-    off_k = blk_idx + 2 * E
-
-    i = tl.load(index_mapping_ptr + off_i, mask=mask, other=0).to(tl.int32)
-    j = tl.load(index_mapping_ptr + off_j, mask=mask, other=0).to(tl.int32)
-    k = tl.load(index_mapping_ptr + off_k, mask=mask, other=0).to(tl.int32)
-
-    k_ener = tl.load(k_ptr + blk_idx, mask=mask, other=0.0).to(tl.float32)
-    x_0 = tl.load(x_ptr + blk_idx, mask=mask, other=0.0).to(tl.float32)
-
-    # positions
-    i3 = i * 3
-    j3 = j * 3
-    k3 = k * 3
-
-    xi = tl.load(pos_ptr + i3 + 0, mask=mask, other=0.0).to(tl.float32)
-    yi = tl.load(pos_ptr + i3 + 1, mask=mask, other=0.0).to(tl.float32)
-    zi = tl.load(pos_ptr + i3 + 2, mask=mask, other=0.0).to(tl.float32)
-
-    xj = tl.load(pos_ptr + j3 + 0, mask=mask, other=0.0).to(tl.float32)
-    yj = tl.load(pos_ptr + j3 + 1, mask=mask, other=0.0).to(tl.float32)
-    zj = tl.load(pos_ptr + j3 + 2, mask=mask, other=0.0).to(tl.float32)
-
-    xk = tl.load(pos_ptr + k3 + 0, mask=mask, other=0.0).to(tl.float32)
-    yk = tl.load(pos_ptr + k3 + 1, mask=mask, other=0.0).to(tl.float32)
-    zk = tl.load(pos_ptr + k3 + 2, mask=mask, other=0.0).to(tl.float32)
-
-    dijx = xi - xj
-    dijy = yi - yj
-    dijz = zi - zj
-
-    dkjx = xk - xj
-    dkjy = yk - yj
-    dkjz = zk - zj
-
-    # norms
-    a2 = dijx * dijx + dijy * dijy + dijz * dijz
-    b2 = dkjx * dkjx + dkjy * dkjy + dkjz * dkjz
-    A = tl.sqrt(a2)
-    B = tl.sqrt(b2)
-
-    invAB = 1.0 / tl.maximum(A * B, 1e-12)
-    dot = dijx * dkjx + dijy * dkjy + dijz * dkjz
-    cosang = dot * invAB
-    xdiff = cosang - x_0
-    e = k_ener * xdiff * xdiff
-    tl.store(eedge_ptr + blk_idx, e, mask=mask)
+    r""":math:`E_{ijk} = k (\cos\theta_{ijk} - x_0)^2`."""
+    offs, mask = block_offsets(E, BLOCK)
+    _, xi, yi, zi = load_atom(pos_ptr, index_mapping_ptr, 0, offs, mask, E)
+    _, xj, yj, zj = load_atom(pos_ptr, index_mapping_ptr, 1, offs, mask, E)
+    _, xk, yk, zk = load_atom(pos_ptr, index_mapping_ptr, 2, offs, mask, E)
+    k_theta = tl.load(k_ptr + offs, mask=mask, other=0.0).to(tl.float32)
+    x_0 = tl.load(x_0_ptr + offs, mask=mask, other=0.0).to(tl.float32)
+    q = cos_angle(xi, yi, zi, xj, yj, zj, xk, yk, zk)
+    energy = k_theta * (q - x_0) * (q - x_0)
+    tl.store(energy_ptr + offs, energy, mask=mask)
 
 
 @triton_op("mlcg_kernels::flash_harmonic_angles", mutates_args={})
@@ -91,233 +56,65 @@ def flash_harmonic_angles(
     x_0: torch.Tensor,
     num_graphs: int,
 ) -> torch.Tensor:
-    # assert index_mapping.dtype == torch.int32, "index_mapping must be int32 per your requirement"
+    r"""Harmonic angle energy per graph,
+    :math:`E_g = \sum_{(i,j,k) \in g} k_{ijk} (\cos\theta_{ijk}
+    - x_{0,ijk})^2`, with ``k``, ``x_0`` per-type tables ``[T, T, T]`` or
+    per-angle values ``[E]``."""
+    if k.ndim != 1:
+        k, x_0 = per_interaction(atom_types, index_mapping, k, x_0)
     E = index_mapping.shape[1]
-    eedge = torch.empty(
-        (E,), device=pos.device, dtype=torch.float32
-    ).contiguous()
-    y = torch.zeros(
-        (num_graphs,), device=pos.device, dtype=torch.float32
-    ).contiguous()
-
-    if not (k.ndim == 1):
-        interaction_types = tuple(
-            atom_types[index_mapping[ii]] for ii in range(3)
-        )
-        k = k[interaction_types].contiguous()
-        x_0 = x_0[interaction_types].contiguous()
-
-    wrap_triton(harmonic_angles_edge_fwd_kernel)[
-        lambda meta: (triton.cdiv(E, meta["BLOCK"]),)
-    ](
-        pos,
-        index_mapping,
-        k,
-        x_0,
-        eedge,
-        E=E,
+    energy = torch.empty(E, device=pos.device, dtype=torch.float32)
+    wrap_triton(harmonic_angles_fwd_kernel)[grid(E)](
+        pos, index_mapping, k, x_0, energy, E
     )
-    return y.index_add_(0, mapping_batch, eedge)
-
-
-def setup_context_flash_harmonic_angles(ctx, inputs, output):
-    # Save for backward (only what we need for grad w.r.t pos)
-    (
-        pos,
-        atom_types,
-        index_mapping,
-        mapping_batch,
-        k,
-        x_0,
-        num_graphs,
-    ) = inputs
-    ctx.save_for_backward(pos, atom_types, index_mapping, mapping_batch, k, x_0)
-    ctx.num_graphs = num_graphs
-
-
-def backward_flash_harmonic_angles(ctx, grad_y):
-    (
-        pos,
-        atom_types,
-        index_mapping,
-        mapping_batch,
-        k,
-        x_0,
-    ) = ctx.saved_tensors
-
-    grad_pos = None
-    if ctx.needs_input_grad[0]:
-        grad_pos = harmonic_angles_pos_bwd(
-            pos,
-            atom_types,
-            index_mapping,
-            mapping_batch,
-            k,
-            x_0,
-            grad_y,
-            ctx.num_graphs,
-        )
-    # Return gradients for each forward input
-    return grad_pos, None, None, None, None, None, None
-
-
-flash_harmonic_angles.register_autograd(
-    backward_flash_harmonic_angles,
-    setup_context=setup_context_flash_harmonic_angles,
-)
+    return per_graph(energy, mapping_batch, num_graphs)
 
 
 @flash_harmonic_angles.register_kernel("cpu")
 def cpu_flash_harmonic_angles(
-    pos: torch.Tensor,
-    atom_types: torch.Tensor,
-    index_mapping: torch.Tensor,
-    mapping_batch: torch.Tensor,
-    k: torch.Tensor,
-    x_0: torch.Tensor,
-    num_graphs: int,
-) -> torch.Tensor:
-    if not (k.ndim == 1):
-        interaction_types = tuple(
-            atom_types[index_mapping[ii]] for ii in range(3)
-        )
-        k = k[interaction_types]
-        x_0 = x_0[interaction_types]
-    distances = compute_angles_cos(pos, index_mapping)
-    xdiff = distances - x_0
-    ey = k * xdiff * xdiff
-    y = torch.zeros((num_graphs,), device=pos.device, dtype=pos.dtype)
-    return y.index_add_(0, mapping_batch, ey)
+    pos, atom_types, index_mapping, mapping_batch, k, x_0, num_graphs
+):
+    r""":func:`flash_harmonic_angles` in torch,
+    :math:`E_{ijk} = k (\cos\theta - x_0)^2`."""
+    if k.ndim != 1:
+        k, x_0 = per_interaction(atom_types, index_mapping, k, x_0)
+    q = compute_angles_cos(pos, index_mapping)
+    energy = k * (q - x_0) ** 2
+    return per_graph(energy, mapping_batch, num_graphs)
 
 
-@triton.autotune(
-    configs=[
-        triton.Config({"BLOCK": 64}, num_warps=2),
-        triton.Config({"BLOCK": 128}, num_warps=4),
-        triton.Config({"BLOCK": 256}, num_warps=4),
-        triton.Config({"BLOCK": 512}, num_warps=8),
-        triton.Config({"BLOCK": 1024}, num_warps=8),
-    ],
-    key=[],
-    reset_to_zero=["grad_pos_ptr"],
-)
+@triton.autotune(configs=BLOCK_CONFIGS, key=[], reset_to_zero=["grad_pos_ptr"])
 @triton.jit
 def harmonic_angles_pos_bwd_kernel(
-    pos_ptr,  # *fp16/fp32, [N,3] (read)
-    index_mapping_ptr,  # *i32,       [3,E]
-    mapping_batch_ptr,  # *i32/i64,   [E]
-    k_ptr,
-    x_ptr,
-    grad_y_ptr,  # *fp32,      [B]
-    grad_pos_ptr,  # *fp32,      [N,3] (atomic add)
+    pos_ptr,  # *fp32/fp64, [N, 3]
+    index_mapping_ptr,  # *i32/i64, [3, E]
+    mapping_batch_ptr,  # *i32/i64, [E]
+    k_ptr,  # *fp32/fp64, [E]
+    x_0_ptr,  # *fp32/fp64, [E]
+    grad_y_ptr,  # *fp32/fp64, [B]
+    grad_pos_ptr,  # *fp32/fp64, [N, 3]
     E,
-    B,
-    BATCH_DTYPE: tl.constexpr,  # 32 or 64
     BLOCK: tl.constexpr,
 ):
-    pid = tl.program_id(0)
-    blk_idx = pid * BLOCK + tl.arange(0, BLOCK)
-    mask = blk_idx < E
-
-    off_i = blk_idx
-    off_j = blk_idx + E
-    off_k = blk_idx + 2 * E
-
-    i = tl.load(index_mapping_ptr + off_i, mask=mask, other=0).to(tl.int32)
-    j = tl.load(index_mapping_ptr + off_j, mask=mask, other=0).to(tl.int32)
-    k = tl.load(index_mapping_ptr + off_k, mask=mask, other=0).to(tl.int32)
-
-    # grad multiplier per edge from upstream grad_y[batch]
-    if BATCH_DTYPE == 32:
-        b = tl.load(mapping_batch_ptr + blk_idx, mask=mask, other=0).to(
-            tl.int32
-        )
-    else:
-        b = tl.load(mapping_batch_ptr + blk_idx, mask=mask, other=0).to(
-            tl.int64
-        )
-    gy = tl.load(grad_y_ptr + b, mask=mask & (b >= 0) & (b < B), other=0.0).to(
-        tl.float32
+    r""":math:`\partial E_{ijk}/\partial\mathbf{r}_a = 2k(\cos\theta - x_0)
+    \,\partial\cos\theta/\partial\mathbf{r}_a` for :math:`a = i, j, k`."""
+    offs, mask = block_offsets(E, BLOCK)
+    i, xi, yi, zi = load_atom(pos_ptr, index_mapping_ptr, 0, offs, mask, E)
+    j, xj, yj, zj = load_atom(pos_ptr, index_mapping_ptr, 1, offs, mask, E)
+    k, xk, yk, zk = load_atom(pos_ptr, index_mapping_ptr, 2, offs, mask, E)
+    k_theta = tl.load(k_ptr + offs, mask=mask, other=0.0).to(tl.float32)
+    x_0 = tl.load(x_0_ptr + offs, mask=mask, other=0.0).to(tl.float32)
+    q, gix, giy, giz, gkx, gky, gkz = cos_angle_grad(
+        xi, yi, zi, xj, yj, zj, xk, yk, zk
     )
-
-    k_ener = tl.load(k_ptr + blk_idx, mask=mask, other=0.0).to(tl.float32)
-    x_0 = tl.load(x_ptr + blk_idx, mask=mask, other=0.0).to(tl.float32)
-
-    # positions
-    i3 = i * 3
-    j3 = j * 3
-    k3 = k * 3
-
-    xi = tl.load(pos_ptr + i3 + 0, mask=mask, other=0.0).to(tl.float32)
-    yi = tl.load(pos_ptr + i3 + 1, mask=mask, other=0.0).to(tl.float32)
-    zi = tl.load(pos_ptr + i3 + 2, mask=mask, other=0.0).to(tl.float32)
-
-    xj = tl.load(pos_ptr + j3 + 0, mask=mask, other=0.0).to(tl.float32)
-    yj = tl.load(pos_ptr + j3 + 1, mask=mask, other=0.0).to(tl.float32)
-    zj = tl.load(pos_ptr + j3 + 2, mask=mask, other=0.0).to(tl.float32)
-
-    xk = tl.load(pos_ptr + k3 + 0, mask=mask, other=0.0).to(tl.float32)
-    yk = tl.load(pos_ptr + k3 + 1, mask=mask, other=0.0).to(tl.float32)
-    zk = tl.load(pos_ptr + k3 + 2, mask=mask, other=0.0).to(tl.float32)
-
-    dijx = xi - xj
-    dijy = yi - yj
-    dijz = zi - zj
-
-    dkjx = xk - xj
-    dkjy = yk - yj
-    dkjz = zk - zj
-
-    # norms
-    a2 = dijx * dijx + dijy * dijy + dijz * dijz
-    b2 = dkjx * dkjx + dkjy * dkjy + dkjz * dkjz
-    A = tl.sqrt(a2)
-    B = tl.sqrt(b2)
-
-    invAB = 1.0 / (A * B)
-    dot = dijx * dkjx + dijy * dkjy + dijz * dkjz
-    cosang = dot * invAB
-    xdiff = cosang - x_0
-    de = 2 * k_ener * xdiff
-
-    invA2 = 1.0 / (a2)  # ~ 1/A^2
-    invB2 = 1.0 / (b2)  # ~ 1/B^2
-
-    # dc/da = b/(AB) - c * a/(A^2)
-    dcax = dkjx * invAB - cosang * dijx * invA2
-    dcay = dkjy * invAB - cosang * dijy * invA2
-    dcaz = dkjz * invAB - cosang * dijz * invA2
-
-    # dc/db = a/(AB) - c * b/(B^2)
-    dcbx = dijx * invAB - cosang * dkjx * invB2
-    dcby = dijy * invAB - cosang * dkjy * invB2
-    dcbz = dijz * invAB - cosang * dkjz * invB2
-
-    # Multiply by upstream grad
-    gxi = gy * de * dcax
-    gyi = gy * de * dcay
-    gzi = gy * de * dcaz
-
-    gxk = gy * de * dcbx
-    gyk = gy * de * dcby
-    gzk = gy * de * dcbz
-
-    gxj = -(gxi + gxk)
-    gyj = -(gyi + gyk)
-    gzj = -(gzi + gzk)
-
-    # atomic add to grad_pos for i, j and k
-    tl.atomic_add(grad_pos_ptr + i3 + 0, gxi, mask=mask)
-    tl.atomic_add(grad_pos_ptr + i3 + 1, gyi, mask=mask)
-    tl.atomic_add(grad_pos_ptr + i3 + 2, gzi, mask=mask)
-
-    tl.atomic_add(grad_pos_ptr + j3 + 0, gxj, mask=mask)
-    tl.atomic_add(grad_pos_ptr + j3 + 1, gyj, mask=mask)
-    tl.atomic_add(grad_pos_ptr + j3 + 2, gzj, mask=mask)
-
-    tl.atomic_add(grad_pos_ptr + k3 + 0, gxk, mask=mask)
-    tl.atomic_add(grad_pos_ptr + k3 + 1, gyk, mask=mask)
-    tl.atomic_add(grad_pos_ptr + k3 + 2, gzk, mask=mask)
+    slope = 2 * k_theta * (q - x_0)
+    s = load_graph_gradient(grad_y_ptr, mapping_batch_ptr, offs, mask)
+    s = s * slope
+    gix, giy, giz = s * gix, s * giy, s * giz
+    gkx, gky, gkz = s * gkx, s * gky, s * gkz
+    add_gradient(grad_pos_ptr, i, gix, giy, giz, mask)
+    add_gradient(grad_pos_ptr, j, -gix - gkx, -giy - gky, -giz - gkz, mask)
+    add_gradient(grad_pos_ptr, k, gkx, gky, gkz, mask)
 
 
 @triton_op("mlcg_kernels::harmonic_angles_pos_bwd", mutates_args={})
@@ -332,90 +129,19 @@ def harmonic_angles_pos_bwd(
     grad_y: torch.Tensor,
     num_graphs: int,
 ) -> torch.Tensor:
-
-    grad_pos = torch.zeros(
-        (pos.shape[0], 3), device=pos.device, dtype=torch.float32
-    ).contiguous()
+    r"""Gradient of :func:`flash_harmonic_angles` w.r.t. ``pos``,
+    :math:`\sum_g \bar{E}_g \partial E_g/\partial\mathbf{r}` with
+    :math:`\bar{E}_g` = ``grad_y``."""
+    if k.ndim != 1:
+        k, x_0 = per_interaction(atom_types, index_mapping, k, x_0)
     E = index_mapping.shape[1]
-
-    if not (k.ndim == 1):
-        interaction_types = tuple(
-            atom_types[index_mapping[ii]] for ii in range(3)
-        )
-        k = k[interaction_types].contiguous()
-        x_0 = x_0[interaction_types].contiguous()
-
-    wrap_triton(harmonic_angles_pos_bwd_kernel)[
-        lambda meta: (triton.cdiv(E, meta["BLOCK"]),)
-    ](
-        pos,
-        index_mapping,
-        mapping_batch,
-        k,
-        x_0,
-        grad_y,
-        grad_pos,
-        E=E,
-        B=num_graphs,
-        BATCH_DTYPE=32 if mapping_batch.dtype == torch.int32 else 64,
-    )
-
-    return grad_pos
-
-
-@harmonic_angles_pos_bwd.register_kernel("cpu")
-def cpu_bwd_flash_harmonic_angles(
-    pos: torch.Tensor,
-    atom_types: torch.Tensor,
-    index_mapping: torch.Tensor,
-    mapping_batch: torch.Tensor,
-    k: torch.Tensor,
-    x_0: torch.Tensor,
-    grad_y: torch.Tensor,
-    num_graphs: int,
-) -> torch.Tensor:
     grad_pos = torch.zeros_like(pos)
-    i_idx = index_mapping[0]
-    j_idx = index_mapping[1]
-    k_idx = index_mapping[2]
-    b = mapping_batch
-
-    dij = pos[i_idx] - pos[j_idx]
-    dkj = pos[k_idx] - pos[j_idx]
-
-    A = dij.norm(p=2, dim=1)
-    B = dkj.norm(p=2, dim=1)
-    invAB = (A * B).reciprocal_()
-    invA2 = ((dij * dij).sum(dim=1)).reciprocal_()
-    invB2 = ((dkj * dkj).sum(dim=1)).reciprocal_()
-    dot = (dij * dkj).sum(dim=1)
-    cosang = dot * invAB
-
-    if not (k.ndim == 1):
-        interaction_types = tuple(
-            atom_types[index_mapping[ii]] for ii in range(3)
-        )
-        k = k[interaction_types].float()
-        x_0 = x_0[interaction_types].float()
-    xdiff = cosang - x_0  # [E]
-    de = 2 * k * xdiff
-
-    dca = dkj * invAB.unsqueeze(1) - (
-        dij * invA2.unsqueeze(1)
-    ) * cosang.unsqueeze(1)
-    dcb = dij * invAB.unsqueeze(1) - (
-        dkj * invB2.unsqueeze(1)
-    ) * cosang.unsqueeze(1)
-
-    gy = grad_y[b]
-
-    gi = (dca * gy.unsqueeze(1)) * de.unsqueeze(1)
-    gk = (dcb * gy.unsqueeze(1)) * de.unsqueeze(1)
-
-    gj = -(gi + gk)
-
-    grad_pos.index_add_(0, i_idx, gi)
-    grad_pos.index_add_(0, j_idx, gj)
-    grad_pos.index_add_(0, k_idx, gk)
-
+    wrap_triton(harmonic_angles_pos_bwd_kernel)[grid(E)](
+        pos, index_mapping, mapping_batch, k, x_0, grad_y, grad_pos, E
+    )
     return grad_pos
+
+
+register_pos_backward(
+    flash_harmonic_angles, harmonic_angles_pos_bwd, cpu_flash_harmonic_angles
+)
