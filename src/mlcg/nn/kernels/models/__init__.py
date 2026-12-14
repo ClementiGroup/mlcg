@@ -15,4 +15,8 @@ from .prior import (
     flash_periodic_angle,
     flash_harmonic_impropers,
     flash_restricted_quartic,
+    flash_quartic_bonds,
+    flash_quartic_angles,
+    flash_quartic_angles_raw,
+    flash_exp_repulsion,
 )

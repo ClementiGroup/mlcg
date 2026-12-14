@@ -5,6 +5,7 @@ from typing import Optional, Dict
 
 
 from .base import _Prior
+from ..flash_models.path import flash_of
 from ...data import AtomicData, get_num_graphs
 from ...geometry.topology import Topology
 from ...geometry.internal_coordinates import (
@@ -117,6 +118,9 @@ class Polynomial(_Prior):
             populated with the predicted energies for each
             example/structure
         """
+        flash = flash_of(self)
+        if flash is not None and flash.handles(data):
+            return flash(self, data)
         mapping_batch = data.neighbor_list[self.name]["mapping_batch"]
         features = self.data2features(data).flatten()
         params = self.data2parameters(data)
@@ -285,6 +289,9 @@ class QuarticBonds(Polynomial):
         r"""Forward pass through the QuarticBonds interaction, evaluating
         the polynomial in :math:`r - r_0`.
         """
+        flash = flash_of(self)
+        if flash is not None and flash.handles(data):
+            return flash(self, data)
         mapping_batch = data.neighbor_list[self.name]["mapping_batch"]
         params = self.data2parameters(data)
         features = self.data2features(data).flatten() - params["x_0s"]

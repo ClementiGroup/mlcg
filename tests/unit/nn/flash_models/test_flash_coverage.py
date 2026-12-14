@@ -17,16 +17,22 @@ from mlcg.nn.cutoff import CosineCutoff, IdentityCutoff
 from mlcg.nn.flash_models import enable_flash_kernels, flash_of
 from mlcg.nn.flash_models.path import _PATHS
 from mlcg.nn.prior import (
+    CutoffExpRepulsion,
     CutoffRepulsion,
     Dihedral,
+    ExpRepulsion,
     GeneralAngles,
     GeneralBonds,
     HarmonicAngles,
     HarmonicBonds,
     HarmonicImpropers,
     PeriodicAngles,
+    QuarticAngles,
+    QuarticBonds,
+    QuarticRawAngles,
     Repulsion,
     RestrictedQuartic,
+    ScaledCutoffExpRepulsion,
 )
 from mlcg.nn.prior.harmonic import (
     HarmonicAnglesRaw,
@@ -57,6 +63,11 @@ def harmonic(u):
     return {"k": 1 + u(), "x_0": 2 * u()}
 
 
+def quartic(u):
+    ks = {f"k_{n}": u() for n in range(1, 5)}
+    return {"ks": ks, "v_0": u(), "x_0": u()}
+
+
 def fourier(u):
     return {"k1s": {"k1_1": u()}, "k2s": {"k2_1": u()}, "v_0": u()}
 
@@ -70,16 +81,30 @@ def power(u):
     return {"sigma": 1 + u()}
 
 
+def exp(u):
+    return {"alpha": 6 + u(), "r_0": 1 + u()}
+
+
 # prior class -> (neighbour list, statistics of one bead-type tuple, kwargs);
-# the cutoff splits the pairs into inside and outside
+# the cutoffs split the pairs into inside and outside
 HANDMADE = {
     HarmonicAnglesRaw: ("angles", harmonic, {"name": "angles"}),
     ShiftedHarmonicAnglesRaw: ("angles", harmonic, {"name": "angles"}),
     HarmonicImpropers: ("dihedrals", harmonic, {}),
     ShiftedPeriodicHarmonicImpropers: ("dihedrals", harmonic, {}),
+    QuarticBonds: ("bonds", quartic, {}),
+    QuarticAngles: ("angles", quartic, {}),
+    QuarticRawAngles: ("angles", quartic, {}),
     PeriodicAngles: ("angles", fourier, {}),
     RestrictedQuartic: ("angles", restricted, {}),
     CutoffRepulsion: ("repulsion", power, {"cutoff": 2.5}),
+    ExpRepulsion: ("repulsion", exp, {}),
+    CutoffExpRepulsion: ("repulsion", exp, {"cutoff": 2.5}),
+    ScaledCutoffExpRepulsion: (
+        "repulsion",
+        exp,
+        {"cutoff": 2.5, "scale_factor": 0.7},
+    ),
 }
 
 
@@ -250,9 +275,14 @@ COMPILED = (
     ShiftedHarmonicAnglesRaw,
     ShiftedPeriodicHarmonicImpropers,
     specialize_prior.StaticHarmonicImpropers,
+    QuarticBonds,
+    QuarticAngles,
+    QuarticRawAngles,
     PeriodicAngles,
     RestrictedQuartic,
     CutoffRepulsion,
+    ExpRepulsion,
+    CutoffExpRepulsion,
 )
 
 
