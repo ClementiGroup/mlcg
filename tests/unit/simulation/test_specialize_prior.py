@@ -1,4 +1,3 @@
-# Written with Claude Fable 5.2 (claude-fable-5-2).
 """Every prior class of ``to_reduce``: its specialised prior gives the
 energies and forces of the unspecialised one, on the standard path and, for
 a class with a flash path, on the flash path."""
