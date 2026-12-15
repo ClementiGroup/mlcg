@@ -10,7 +10,7 @@ from ..._triton import tl, triton
 from torch.library import triton_op, wrap_triton
 
 from ...utils import ensure_contiguous
-from .coordinate import COORDINATES, add_coordinate_gradient, coordinate
+from .coordinate import add_coordinate_gradient, coordinate, torch_coordinate
 from .utils import (
     BLOCK_CONFIGS,
     block_offsets,
@@ -28,6 +28,9 @@ from .utils import (
 def fourier_fwd_kernel(
     pos_ptr,  # *fp32/fp64, [N, 3]
     index_mapping_ptr,  # *i32/i64, [4, E] or [3, E]
+    mapping_batch_ptr,  # *i32/i64, [E], read if PBC
+    cell_ptr,  # *fp32, [B, 9], read if PBC
+    pbc_ptr,  # *fp32, [B, 3], read if PBC
     k1_ptr,  # *fp32/fp64, [E, deg]
     k2_ptr,  # *fp32/fp64, [E, deg]
     v_0_ptr,  # *fp32/fp64, [E] or [E, n] (column 0)
@@ -36,6 +39,7 @@ def fourier_fwd_kernel(
     v_0_stride,
     deg: tl.constexpr,
     COORDINATE: tl.constexpr,
+    PBC: tl.constexpr,
     BLOCK: tl.constexpr,
 ):
     r""":math:`E = V_0 + \sum_{m=1}^{deg} k_{1,m} \sin(m q)
@@ -44,7 +48,18 @@ def fourier_fwd_kernel(
     offs, mask = block_offsets(E, BLOCK)
     v_0 = tl.load(v_0_ptr + offs * v_0_stride, mask=mask, other=0.0)
     v_0 = v_0.to(tl.float32)
-    q = coordinate(pos_ptr, index_mapping_ptr, offs, mask, E, COORDINATE)
+    q = coordinate(
+        pos_ptr,
+        index_mapping_ptr,
+        mapping_batch_ptr,
+        cell_ptr,
+        pbc_ptr,
+        offs,
+        mask,
+        E,
+        COORDINATE,
+        PBC,
+    )
     energy = tl.zeros([BLOCK], dtype=tl.float32)
     for mm in range(deg):
         m = mm + 1
@@ -63,6 +78,8 @@ def flash_fourier(
     atom_types: torch.Tensor,
     index_mapping: torch.Tensor,
     mapping_batch: torch.Tensor,
+    cell: torch.Tensor,
+    pbc: torch.Tensor,
     k1: torch.Tensor,
     k2: torch.Tensor,
     v_0: torch.Tensor,
@@ -77,7 +94,10 @@ def flash_fourier(
     ``"raw_angle"`` (:math:`q = \theta_{ijk}`, ``[3, E]``). ``k1``, ``k2``,
     ``v_0`` are per-type tables ``[deg, T, ..., T]``, ``[T, ..., T]``, or
     per-interaction values ``[E, deg]`` and ``v_0`` ``[E]`` or ``[E, n]``
-    (its column 0)."""
+    (its column 0). ``cell``, ``pbc`` are those of
+    :func:`~mlcg.nn.kernels.pbc.periodic_cells` (empty without a cell): the
+    atoms of an interaction are taken at their periodic images nearest to
+    its first atom."""
     if k1.ndim != 2:
         (v_0,) = per_interaction(atom_types, index_mapping, v_0)
     k1, k2 = fourier_coefficients(atom_types, index_mapping, k1, k2, deg)
@@ -86,6 +106,9 @@ def flash_fourier(
     wrap_triton(fourier_fwd_kernel)[grid(E)](
         pos,
         index_mapping,
+        mapping_batch,
+        cell,
+        pbc,
         k1,
         k2,
         v_0,
@@ -94,6 +117,7 @@ def flash_fourier(
         v_0.stride(0),
         deg=deg,
         COORDINATE=coordinate,
+        PBC=cell.numel() > 0,
     )
     return per_graph(energy, mapping_batch, num_graphs)
 
@@ -104,6 +128,8 @@ def cpu_flash_fourier(
     atom_types,
     index_mapping,
     mapping_batch,
+    cell,
+    pbc,
     k1,
     k2,
     v_0,
@@ -118,7 +144,9 @@ def cpu_flash_fourier(
         (v_0,) = per_interaction(atom_types, index_mapping, v_0)
     k1, k2 = fourier_coefficients(atom_types, index_mapping, k1, k2, deg)
     m = torch.arange(1, k1.shape[1] + 1, dtype=pos.dtype, device=pos.device)
-    q = COORDINATES[coordinate](pos, index_mapping).view(-1, 1)
+    q = torch_coordinate(
+        coordinate, pos, index_mapping, mapping_batch, cell, pbc
+    ).view(-1, 1)
     energy = (k1 * torch.sin(m * q) + k2 * torch.cos(m * q)).sum(1)
     energy = energy + v_0.reshape(len(energy), -1)[:, 0]
     return per_graph(energy, mapping_batch, num_graphs)
@@ -132,6 +160,8 @@ def fourier_pos_bwd_kernel(
     pos_ptr,  # *fp32/fp64, [N, 3]
     index_mapping_ptr,  # *i32/i64, [4, E] or [3, E]
     mapping_batch_ptr,  # *i32/i64, [E]
+    cell_ptr,  # *fp32, [B, 9], read if PBC
+    pbc_ptr,  # *fp32, [B, 3], read if PBC
     k1_ptr,  # *fp32/fp64, [E, deg]
     k2_ptr,  # *fp32/fp64, [E, deg]
     grad_y_ptr,  # *fp32/fp64, [B]
@@ -139,13 +169,25 @@ def fourier_pos_bwd_kernel(
     E,
     deg: tl.constexpr,
     COORDINATE: tl.constexpr,
+    PBC: tl.constexpr,
     BLOCK: tl.constexpr,
 ):
     r""":math:`\partial E/\partial\mathbf{r}_a = \sum_{m=1}^{deg}
     m\,(k_{1,m}\cos(m q) - k_{2,m}\sin(m q))\,\partial q/\partial
     \mathbf{r}_a` for every atom :math:`a` of the coordinate."""
     offs, mask = block_offsets(E, BLOCK)
-    q = coordinate(pos_ptr, index_mapping_ptr, offs, mask, E, COORDINATE)
+    q = coordinate(
+        pos_ptr,
+        index_mapping_ptr,
+        mapping_batch_ptr,
+        cell_ptr,
+        pbc_ptr,
+        offs,
+        mask,
+        E,
+        COORDINATE,
+        PBC,
+    )
     slope = tl.zeros([BLOCK], dtype=tl.float32)
     for mm in range(deg):
         m = mm + 1
@@ -156,7 +198,18 @@ def fourier_pos_bwd_kernel(
     s = load_graph_gradient(grad_y_ptr, mapping_batch_ptr, offs, mask)
     s = s * slope
     add_coordinate_gradient(
-        grad_pos_ptr, pos_ptr, index_mapping_ptr, offs, mask, E, s, COORDINATE
+        grad_pos_ptr,
+        pos_ptr,
+        index_mapping_ptr,
+        mapping_batch_ptr,
+        cell_ptr,
+        pbc_ptr,
+        offs,
+        mask,
+        E,
+        s,
+        COORDINATE,
+        PBC,
     )
 
 
@@ -167,6 +220,8 @@ def fourier_pos_bwd(
     atom_types: torch.Tensor,
     index_mapping: torch.Tensor,
     mapping_batch: torch.Tensor,
+    cell: torch.Tensor,
+    pbc: torch.Tensor,
     k1: torch.Tensor,
     k2: torch.Tensor,
     v_0: torch.Tensor,
@@ -185,6 +240,8 @@ def fourier_pos_bwd(
         pos,
         index_mapping,
         mapping_batch,
+        cell,
+        pbc,
         k1,
         k2,
         grad_y,
@@ -192,6 +249,7 @@ def fourier_pos_bwd(
         E,
         deg=deg,
         COORDINATE=coordinate,
+        PBC=cell.numel() > 0,
     )
     return grad_pos
 
@@ -200,7 +258,17 @@ register_pos_backward(flash_fourier, fourier_pos_bwd, cpu_flash_fourier)
 
 
 def flash_dihedral(
-    pos, atom_types, index_mapping, mapping_batch, k1, k2, v_0, deg, num_graphs
+    pos,
+    atom_types,
+    index_mapping,
+    mapping_batch,
+    cell,
+    pbc,
+    k1,
+    k2,
+    v_0,
+    deg,
+    num_graphs,
 ) -> torch.Tensor:
     r"""Dihedral energy per graph: :func:`flash_fourier` on the torsion
     :math:`\phi_{ijkl}` of ``index_mapping`` ``[4, E]``."""
@@ -209,6 +277,8 @@ def flash_dihedral(
         atom_types,
         index_mapping,
         mapping_batch,
+        cell,
+        pbc,
         k1,
         k2,
         v_0,
@@ -219,7 +289,17 @@ def flash_dihedral(
 
 
 def flash_periodic_angle(
-    pos, atom_types, index_mapping, mapping_batch, k1, k2, v_0, deg, num_graphs
+    pos,
+    atom_types,
+    index_mapping,
+    mapping_batch,
+    cell,
+    pbc,
+    k1,
+    k2,
+    v_0,
+    deg,
+    num_graphs,
 ) -> torch.Tensor:
     r"""Periodic-angle energy per graph: :func:`flash_fourier` on the raw
     angle :math:`\theta_{ijk}` of ``index_mapping`` ``[3, E]``."""
@@ -228,6 +308,8 @@ def flash_periodic_angle(
         atom_types,
         index_mapping,
         mapping_batch,
+        cell,
+        pbc,
         k1,
         k2,
         v_0,

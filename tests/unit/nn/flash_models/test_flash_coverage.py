@@ -20,7 +20,7 @@ from mlcg.nn.flash_models.inference import (
     capture_cuda_graph,
     prepare_for_inference,
 )
-from mlcg.nn.flash_models.path import _PATHS
+from mlcg.nn.flash_models.path import _PATHS, prepare_flash_paths
 from mlcg.nn.kernels import RadiusCSR
 from mlcg.nn.prior import (
     CutoffExpRepulsion,
@@ -285,15 +285,55 @@ def outputs(model, data):
     }
 
 
+BOX = torch.tensor([12.0, 13.0, 14.0])  # over twice the networks' cutoff
+
+
+def in_a_box(data):
+    """``data`` in orthorhombic cells, three sizes over the graphs, with its
+    positions wrapped into them, so that interacting beads sit on opposite
+    faces."""
+    num_graphs = int(data.batch.max()) + 1
+    lengths = BOX + 0.5 * (torch.arange(num_graphs) % 3)[:, None]
+    data.cell = torch.diag_embed(lengths)
+    data.pbc = torch.ones(num_graphs, 3, dtype=torch.bool)
+    data.pos = data.pos % lengths[data.batch]
+    return data
+
+
+def outputs64(model, data):
+    data = copy.copy(data)
+    data.pos, data.cell = data.pos.double(), data.cell.double()
+    return outputs(copy.deepcopy(model).double(), data)
+
+
+def assert_matches(fast, standard, reference=None):
+    """``fast`` against ``standard``: energies to float32 rounding, forces
+    within 1e-4. With a float64 ``reference``, for periodic data, the forces
+    within twice the standard path's own error instead: the wrapped
+    positions cost both paths float32 digits (dihedral forces of the
+    standard path: 1.2e-3 from float64, against 1.9e-4 unwrapped)."""
+    for key, value in standard.items():
+        if "forces" not in key:
+            torch.testing.assert_close(fast[key], value)
+        elif reference is None:
+            torch.testing.assert_close(fast[key], value, rtol=1e-5, atol=1e-4)
+        else:
+            eager = (value - reference[key]).abs().max()
+            error = (fast[key] - reference[key]).abs().max()
+            assert error <= max(2 * eager, 1e-4), key
+
+
 def test_every_registered_class_has_a_case():
     missing = [cls.__name__ for cls in registered() if cls not in CASES]
     assert not missing, f"no reference case in {__file__} for: {missing}"
 
 
+@pytest.mark.parametrize("periodic", [False, True], ids=["open", "periodic"])
 @pytest.mark.parametrize("device", DEVICES)
 @pytest.mark.parametrize("cls", CASES, ids=lambda cls: cls.__name__)
-def test_flash_matches_standard(cls, device):
+def test_flash_matches_standard(cls, device, periodic):
     model, data = CASES[cls]()
+    data = in_a_box(data) if periodic else data
     model, data = model.eval().to(device), data.to(device)
     flash = enable_flash_kernels(copy.deepcopy(model))
     modules = [m for m in flash.modules() if type(m) is cls]
@@ -301,9 +341,32 @@ def test_flash_matches_standard(cls, device):
     assert not any(flash_of(m) is not None for m in model.modules())
     standard, fast = outputs(model, data), outputs(flash, data)
     assert standard
-    for key, value in standard.items():
-        tolerance = {"rtol": 1e-5, "atol": 1e-4} if "forces" in key else {}
-        torch.testing.assert_close(fast[key], value, **tolerance)
+    assert_matches(fast, standard, outputs64(model, data) if periodic else None)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA")
+def test_periodic_priors_in_a_cuda_graph():
+    """Priors on periodic data synchronize nowhere with the host: prepared
+    for inference, they are captured in a CUDA graph."""
+    built = _ASE_prior_model(sum_out=False)
+    model = SumOut(torch.nn.ModuleDict(dict(built["model"]))).to("cuda")
+    data = in_a_box(built["collated_prior_data"]).to("cuda")
+    graphed = capture_cuda_graph(prepare_for_inference(model, data), data)
+    assert graphed is not None
+    standard, fast = outputs(model.eval(), data), outputs(graphed, data)
+    assert_matches(fast, standard, outputs64(model, data))
+
+
+def test_priors_refuse_a_cell_out_of_reduced_form():
+    """The kernels' minimum image needs a reduced cell: preparing raises,
+    and a call gives NaN energies, not wrong ones."""
+    model, data = CASES[HarmonicBonds]()
+    data = in_a_box(data)
+    data.cell[:, 0, 1] = 1.0
+    flash = enable_flash_kernels(copy.deepcopy(model))
+    assert all(v.isnan().all() for v in outputs(flash, data).values())
+    with pytest.raises(ValueError, match="reduced form"):
+        prepare_flash_paths(flash, data)
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA")

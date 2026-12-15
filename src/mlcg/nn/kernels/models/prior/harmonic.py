@@ -13,7 +13,7 @@ from ..._triton import tl, triton
 from torch.library import triton_op, wrap_triton
 
 from ...utils import ensure_contiguous
-from .coordinate import COORDINATES, add_coordinate_gradient, coordinate
+from .coordinate import add_coordinate_gradient, coordinate, torch_coordinate
 from .utils import (
     BLOCK_CONFIGS,
     PI,
@@ -30,16 +30,31 @@ from .utils import (
 def harmonic_coordinate(
     pos_ptr,
     index_mapping_ptr,
+    mapping_batch_ptr,
+    cell_ptr,
+    pbc_ptr,
     offs,
     mask,
     E,
     COORDINATE: tl.constexpr,
     SHIFTED: tl.constexpr,
+    PBC: tl.constexpr,
 ):
     r""":math:`q` of :func:`~.coordinate.coordinate`; if ``SHIFTED``, the raw
     angle :math:`\theta - \pi` or the torsion
     :math:`\phi + 2\pi [\phi < 0] - \pi`."""
-    q = coordinate(pos_ptr, index_mapping_ptr, offs, mask, E, COORDINATE)
+    q = coordinate(
+        pos_ptr,
+        index_mapping_ptr,
+        mapping_batch_ptr,
+        cell_ptr,
+        pbc_ptr,
+        offs,
+        mask,
+        E,
+        COORDINATE,
+        PBC,
+    )
     if SHIFTED:
         if COORDINATE == "torsion":
             q = tl.where(q < 0, q + 2 * PI, q)
@@ -52,12 +67,16 @@ def harmonic_coordinate(
 def harmonic_fwd_kernel(
     pos_ptr,  # *fp32/fp64, [N, 3]
     index_mapping_ptr,  # *i32/i64, [2, E], [3, E] or [4, E]
+    mapping_batch_ptr,  # *i32/i64, [E], read if PBC
+    cell_ptr,  # *fp32, [B, 9], read if PBC
+    pbc_ptr,  # *fp32, [B, 3], read if PBC
     k_ptr,  # *fp32/fp64, [E]
     x_0_ptr,  # *fp32/fp64, [E]
     energy_ptr,  # *fp32, [E] (written)
     E,
     COORDINATE: tl.constexpr,
     SHIFTED: tl.constexpr,
+    PBC: tl.constexpr,
     BLOCK: tl.constexpr,
 ):
     r""":math:`E = k (q - x_0)^2`, :math:`q` of
@@ -66,7 +85,17 @@ def harmonic_fwd_kernel(
     k = tl.load(k_ptr + offs, mask=mask, other=0.0).to(tl.float32)
     x_0 = tl.load(x_0_ptr + offs, mask=mask, other=0.0).to(tl.float32)
     q = harmonic_coordinate(
-        pos_ptr, index_mapping_ptr, offs, mask, E, COORDINATE, SHIFTED
+        pos_ptr,
+        index_mapping_ptr,
+        mapping_batch_ptr,
+        cell_ptr,
+        pbc_ptr,
+        offs,
+        mask,
+        E,
+        COORDINATE,
+        SHIFTED,
+        PBC,
     )
     energy = k * (q - x_0) * (q - x_0)
     tl.store(energy_ptr + offs, energy, mask=mask)
@@ -79,6 +108,8 @@ def flash_harmonic(
     atom_types: torch.Tensor,
     index_mapping: torch.Tensor,
     mapping_batch: torch.Tensor,
+    cell: torch.Tensor,
+    pbc: torch.Tensor,
     k: torch.Tensor,
     x_0: torch.Tensor,
     num_graphs: int,
@@ -93,7 +124,10 @@ def flash_harmonic(
     (:math:`\phi_{ijkl} \in (-\pi, \pi]`). ``shifted`` turns the raw angle
     into :math:`\theta - \pi` and the torsion into
     :math:`\phi + 2\pi [\phi < 0] - \pi`. ``k``, ``x_0`` are per-type
-    tables ``[T, ..., T]`` or per-interaction values ``[E]``."""
+    tables ``[T, ..., T]`` or per-interaction values ``[E]``. ``cell``,
+    ``pbc`` are those of :func:`~mlcg.nn.kernels.pbc.periodic_cells`
+    (empty without a cell): the atoms of an interaction are taken at
+    their periodic images nearest to its first atom."""
     if k.ndim != 1:
         k, x_0 = per_interaction(atom_types, index_mapping, k, x_0)
     E = index_mapping.shape[1]
@@ -101,12 +135,16 @@ def flash_harmonic(
     wrap_triton(harmonic_fwd_kernel)[grid(E)](
         pos,
         index_mapping,
+        mapping_batch,
+        cell,
+        pbc,
         k,
         x_0,
         energy,
         E,
         COORDINATE=coordinate,
         SHIFTED=shifted,
+        PBC=cell.numel() > 0,
     )
     return per_graph(energy, mapping_batch, num_graphs)
 
@@ -117,6 +155,8 @@ def cpu_flash_harmonic(
     atom_types,
     index_mapping,
     mapping_batch,
+    cell,
+    pbc,
     k,
     x_0,
     num_graphs,
@@ -126,7 +166,9 @@ def cpu_flash_harmonic(
     r""":func:`flash_harmonic` in torch, :math:`E = k (q - x_0)^2`."""
     if k.ndim != 1:
         k, x_0 = per_interaction(atom_types, index_mapping, k, x_0)
-    q = COORDINATES[coordinate](pos, index_mapping)
+    q = torch_coordinate(
+        coordinate, pos, index_mapping, mapping_batch, cell, pbc
+    )
     if shifted:
         if coordinate == "torsion":
             q = torch.where(q < 0, q + 2 * torch.pi, q)
@@ -143,6 +185,8 @@ def harmonic_pos_bwd_kernel(
     pos_ptr,  # *fp32/fp64, [N, 3]
     index_mapping_ptr,  # *i32/i64, [2, E], [3, E] or [4, E]
     mapping_batch_ptr,  # *i32/i64, [E]
+    cell_ptr,  # *fp32, [B, 9], read if PBC
+    pbc_ptr,  # *fp32, [B, 3], read if PBC
     k_ptr,  # *fp32/fp64, [E]
     x_0_ptr,  # *fp32/fp64, [E]
     grad_y_ptr,  # *fp32/fp64, [B]
@@ -150,6 +194,7 @@ def harmonic_pos_bwd_kernel(
     E,
     COORDINATE: tl.constexpr,
     SHIFTED: tl.constexpr,
+    PBC: tl.constexpr,
     BLOCK: tl.constexpr,
 ):
     r""":math:`\partial E/\partial\mathbf{r}_a = 2k(q - x_0)\,\partial q/
@@ -158,12 +203,33 @@ def harmonic_pos_bwd_kernel(
     k = tl.load(k_ptr + offs, mask=mask, other=0.0).to(tl.float32)
     x_0 = tl.load(x_0_ptr + offs, mask=mask, other=0.0).to(tl.float32)
     q = harmonic_coordinate(
-        pos_ptr, index_mapping_ptr, offs, mask, E, COORDINATE, SHIFTED
+        pos_ptr,
+        index_mapping_ptr,
+        mapping_batch_ptr,
+        cell_ptr,
+        pbc_ptr,
+        offs,
+        mask,
+        E,
+        COORDINATE,
+        SHIFTED,
+        PBC,
     )
     s = load_graph_gradient(grad_y_ptr, mapping_batch_ptr, offs, mask)
     s = s * 2 * k * (q - x_0)
     add_coordinate_gradient(
-        grad_pos_ptr, pos_ptr, index_mapping_ptr, offs, mask, E, s, COORDINATE
+        grad_pos_ptr,
+        pos_ptr,
+        index_mapping_ptr,
+        mapping_batch_ptr,
+        cell_ptr,
+        pbc_ptr,
+        offs,
+        mask,
+        E,
+        s,
+        COORDINATE,
+        PBC,
     )
 
 
@@ -174,6 +240,8 @@ def harmonic_pos_bwd(
     atom_types: torch.Tensor,
     index_mapping: torch.Tensor,
     mapping_batch: torch.Tensor,
+    cell: torch.Tensor,
+    pbc: torch.Tensor,
     k: torch.Tensor,
     x_0: torch.Tensor,
     grad_y: torch.Tensor,
@@ -192,6 +260,8 @@ def harmonic_pos_bwd(
         pos,
         index_mapping,
         mapping_batch,
+        cell,
+        pbc,
         k,
         x_0,
         grad_y,
@@ -199,6 +269,7 @@ def harmonic_pos_bwd(
         E,
         COORDINATE=coordinate,
         SHIFTED=shifted,
+        PBC=cell.numel() > 0,
     )
     return grad_pos
 
@@ -207,7 +278,7 @@ register_pos_backward(flash_harmonic, harmonic_pos_bwd, cpu_flash_harmonic)
 
 
 def flash_harmonic_bonds(
-    pos, atom_types, index_mapping, mapping_batch, k, x_0, num_graphs
+    pos, atom_types, index_mapping, mapping_batch, cell, pbc, k, x_0, num_graphs
 ) -> torch.Tensor:
     r"""Harmonic bond energy per graph: :func:`flash_harmonic` on the
     distance :math:`r_{ij}` of ``index_mapping`` ``[2, E]``."""
@@ -216,6 +287,8 @@ def flash_harmonic_bonds(
         atom_types,
         index_mapping,
         mapping_batch,
+        cell,
+        pbc,
         k,
         x_0,
         num_graphs,
@@ -224,7 +297,7 @@ def flash_harmonic_bonds(
 
 
 def flash_harmonic_angles(
-    pos, atom_types, index_mapping, mapping_batch, k, x_0, num_graphs
+    pos, atom_types, index_mapping, mapping_batch, cell, pbc, k, x_0, num_graphs
 ) -> torch.Tensor:
     r"""Harmonic angle energy per graph: :func:`flash_harmonic` on
     :math:`\cos\theta_{ijk}` of ``index_mapping`` ``[3, E]``."""
@@ -233,6 +306,8 @@ def flash_harmonic_angles(
         atom_types,
         index_mapping,
         mapping_batch,
+        cell,
+        pbc,
         k,
         x_0,
         num_graphs,
@@ -241,7 +316,7 @@ def flash_harmonic_angles(
 
 
 def flash_harmonic_angles_raw(
-    pos, atom_types, index_mapping, mapping_batch, k, x_0, num_graphs
+    pos, atom_types, index_mapping, mapping_batch, cell, pbc, k, x_0, num_graphs
 ) -> torch.Tensor:
     r"""Harmonic raw-angle energy per graph: :func:`flash_harmonic` on
     :math:`\theta_{ijk}` of ``index_mapping`` ``[3, E]``."""
@@ -250,6 +325,8 @@ def flash_harmonic_angles_raw(
         atom_types,
         index_mapping,
         mapping_batch,
+        cell,
+        pbc,
         k,
         x_0,
         num_graphs,
@@ -258,7 +335,7 @@ def flash_harmonic_angles_raw(
 
 
 def flash_shifted_harmonic_angles_raw(
-    pos, atom_types, index_mapping, mapping_batch, k, x_0, num_graphs
+    pos, atom_types, index_mapping, mapping_batch, cell, pbc, k, x_0, num_graphs
 ) -> torch.Tensor:
     r"""Shifted harmonic raw-angle energy per graph: :func:`flash_harmonic`
     on :math:`\theta_{ijk} - \pi` of ``index_mapping`` ``[3, E]``."""
@@ -267,6 +344,8 @@ def flash_shifted_harmonic_angles_raw(
         atom_types,
         index_mapping,
         mapping_batch,
+        cell,
+        pbc,
         k,
         x_0,
         num_graphs,
@@ -276,7 +355,7 @@ def flash_shifted_harmonic_angles_raw(
 
 
 def flash_harmonic_impropers(
-    pos, atom_types, index_mapping, mapping_batch, k, x_0, num_graphs
+    pos, atom_types, index_mapping, mapping_batch, cell, pbc, k, x_0, num_graphs
 ) -> torch.Tensor:
     r"""Harmonic improper energy per graph: :func:`flash_harmonic` on the
     torsion :math:`\phi_{ijkl}` of ``index_mapping`` ``[4, E]``."""
@@ -285,6 +364,8 @@ def flash_harmonic_impropers(
         atom_types,
         index_mapping,
         mapping_batch,
+        cell,
+        pbc,
         k,
         x_0,
         num_graphs,
@@ -293,7 +374,7 @@ def flash_harmonic_impropers(
 
 
 def flash_shifted_harmonic_impropers(
-    pos, atom_types, index_mapping, mapping_batch, k, x_0, num_graphs
+    pos, atom_types, index_mapping, mapping_batch, cell, pbc, k, x_0, num_graphs
 ) -> torch.Tensor:
     r"""Shifted harmonic improper energy per graph: :func:`flash_harmonic`
     on :math:`\phi_{ijkl} + 2\pi [\phi_{ijkl} < 0] - \pi` of
@@ -303,6 +384,8 @@ def flash_shifted_harmonic_impropers(
         atom_types,
         index_mapping,
         mapping_batch,
+        cell,
+        pbc,
         k,
         x_0,
         num_graphs,

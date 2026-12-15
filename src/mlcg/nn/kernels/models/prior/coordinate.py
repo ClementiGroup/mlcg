@@ -8,6 +8,8 @@ selected by name: ``"distance"`` :math:`r_{ij}`, ``"safe_distance"``
 :func:`add_coordinate_gradient`; ``COORDINATES`` holds the torch
 functions of the same names."""
 
+import torch
+
 from ..._triton import libdevice, tl, triton
 from .....geometry import (
     compute_angles_cos,
@@ -15,7 +17,8 @@ from .....geometry import (
     compute_distances,
     compute_torsions,
 )
-from .utils import add_gradient, load_atom
+from ...pbc import minimum_image_vectors
+from .utils import add_gradient, interaction_graph, load_atom, nearest_image
 
 COORDINATES = {
     "distance": compute_distances,
@@ -25,14 +28,32 @@ COORDINATES = {
 }
 
 
+def torch_coordinate(name, pos, index_mapping, mapping_batch, cell, pbc):
+    """``COORDINATES[name]`` of each interaction, its atoms at the periodic
+    images nearest to the first one (``cell``, ``pbc`` of
+    :func:`~mlcg.nn.kernels.pbc.periodic_cells`, empty without a cell)."""
+    if cell.numel() == 0:
+        return COORDINATES[name](pos, index_mapping)
+    first, *others = pos[index_mapping].unbind()
+    shifts = [
+        minimum_image_vectors(r - first, cell, pbc, mapping_batch) - (r - first)
+        for r in others
+    ]
+    return COORDINATES[name](pos, index_mapping, torch.stack(shifts, dim=-1))
+
+
 @triton.jit
 def coordinate(
     pos_ptr,
     index_mapping_ptr,
+    mapping_batch_ptr,
+    cell_ptr,
+    pbc_ptr,
     offs,
     mask,
     E,
     COORDINATE: tl.constexpr,
+    PBC: tl.constexpr,
     eps=0.0,
 ):
     r"""The coordinate :math:`q` of each interaction, as ``COORDINATE``
@@ -40,9 +61,14 @@ def coordinate(
     :math:`\sqrt{r_{ij}^2 + \epsilon}` (``index_mapping`` ``[2, E]``),
     ``"cos_angle"`` :math:`\cos\theta_{ijk}` or ``"raw_angle"``
     :math:`\theta_{ijk}` (``[3, E]``), ``"torsion"`` :math:`\phi_{ijkl}`
-    (``[4, E]``)."""
+    (``[4, E]``). If ``PBC``, the other atoms are taken at their periodic
+    images nearest to :math:`i` (:func:`~.utils.nearest_image`)."""
+    graph = interaction_graph(mapping_batch_ptr, offs, mask, PBC)
     _, xi, yi, zi = load_atom(pos_ptr, index_mapping_ptr, 0, offs, mask, E)
     _, xj, yj, zj = load_atom(pos_ptr, index_mapping_ptr, 1, offs, mask, E)
+    xj, yj, zj = nearest_image(
+        xj, yj, zj, xi, yi, zi, graph, cell_ptr, pbc_ptr, PBC
+    )
     dx, dy, dz = xi - xj, yi - yj, zi - zj
     if COORDINATE == "distance":
         q = tl.sqrt(dx * dx + dy * dy + dz * dz)
@@ -50,6 +76,9 @@ def coordinate(
         q = tl.sqrt(dx * dx + dy * dy + dz * dz + eps)
     else:
         _, xk, yk, zk = load_atom(pos_ptr, index_mapping_ptr, 2, offs, mask, E)
+        xk, yk, zk = nearest_image(
+            xk, yk, zk, xi, yi, zi, graph, cell_ptr, pbc_ptr, PBC
+        )
         if COORDINATE == "cos_angle":
             q = cos_angle(xi, yi, zi, xj, yj, zj, xk, yk, zk)
         elif COORDINATE == "raw_angle":
@@ -57,6 +86,9 @@ def coordinate(
         else:
             _, xl, yl, zl = load_atom(
                 pos_ptr, index_mapping_ptr, 3, offs, mask, E
+            )
+            xl, yl, zl = nearest_image(
+                xl, yl, zl, xi, yi, zi, graph, cell_ptr, pbc_ptr, PBC
             )
             q = torsion(xi, yi, zi, xj, yj, zj, xk, yk, zk, xl, yl, zl)
     return q
@@ -67,18 +99,26 @@ def add_coordinate_gradient(
     grad_pos_ptr,
     pos_ptr,
     index_mapping_ptr,
+    mapping_batch_ptr,
+    cell_ptr,
+    pbc_ptr,
     offs,
     mask,
     E,
     s,
     COORDINATE: tl.constexpr,
+    PBC: tl.constexpr,
     eps=0.0,
 ):
     r""":math:`\nabla_{\mathbf{r}_a} \mathrel{+}= s\,\partial q/\partial
     \mathbf{r}_a` for every atom :math:`a` of the coordinate :math:`q`
     (:func:`coordinate`)."""
+    graph = interaction_graph(mapping_batch_ptr, offs, mask, PBC)
     i, xi, yi, zi = load_atom(pos_ptr, index_mapping_ptr, 0, offs, mask, E)
     j, xj, yj, zj = load_atom(pos_ptr, index_mapping_ptr, 1, offs, mask, E)
+    xj, yj, zj = nearest_image(
+        xj, yj, zj, xi, yi, zi, graph, cell_ptr, pbc_ptr, PBC
+    )
     dx, dy, dz = xi - xj, yi - yj, zi - zj
     if COORDINATE == "distance" or COORDINATE == "safe_distance":
         q = tl.sqrt(dx * dx + dy * dy + dz * dz + eps)
@@ -87,9 +127,15 @@ def add_coordinate_gradient(
         add_gradient(grad_pos_ptr, j, -s * dx, -s * dy, -s * dz, mask)
     else:
         k, xk, yk, zk = load_atom(pos_ptr, index_mapping_ptr, 2, offs, mask, E)
+        xk, yk, zk = nearest_image(
+            xk, yk, zk, xi, yi, zi, graph, cell_ptr, pbc_ptr, PBC
+        )
         if COORDINATE == "torsion":
             l, xl, yl, zl = load_atom(
                 pos_ptr, index_mapping_ptr, 3, offs, mask, E
+            )
+            xl, yl, zl = nearest_image(
+                xl, yl, zl, xi, yi, zi, graph, cell_ptr, pbc_ptr, PBC
             )
             _, gix, giy, giz, gjx, gjy, gjz, gkx, gky, gkz, glx, gly, glz = (
                 torsion_grad(xi, yi, zi, xj, yj, zj, xk, yk, zk, xl, yl, zl)
