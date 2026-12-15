@@ -4,6 +4,7 @@ path here. A class registered without a case fails
 builder returning a standard model that contains it and a batch."""
 
 import copy
+import itertools
 
 import pytest
 import torch
@@ -12,10 +13,15 @@ from torch_geometric.data.collate import collate
 from mlcg.geometry import compute_statistics
 from mlcg.mol_utils import MolDatabase, _ASE_prior_model
 from mlcg.neighbor_list.neighbor_list import atomic_data2neighbor_list
-from mlcg.nn import GradientsOut, SumOut
+from mlcg.nn import GradientsOut, NeighborSharingSumOut, SumOut
 from mlcg.nn.cutoff import CosineCutoff, IdentityCutoff
 from mlcg.nn.flash_models import enable_flash_kernels, flash_of
+from mlcg.nn.flash_models.inference import (
+    capture_cuda_graph,
+    prepare_for_inference,
+)
 from mlcg.nn.flash_models.path import _PATHS
+from mlcg.nn.kernels import RadiusCSR
 from mlcg.nn.prior import (
     CutoffExpRepulsion,
     CutoffRepulsion,
@@ -39,6 +45,7 @@ from mlcg.nn.prior.harmonic import (
     ShiftedHarmonicAnglesRaw,
     ShiftedPeriodicHarmonicImpropers,
 )
+from mlcg.nn.prior.repulsion import FastCutoffExpRepulsion, FastCutoffRepulsion
 from mlcg.nn.radial_basis import ExpNormalBasis
 from mlcg.nn.schnet import CFConv, RBFRegularizedSchNet, StandardSchNet
 from mlcg.simulation import specialize_prior
@@ -233,6 +240,34 @@ def regularized_schnet():
     return GradientsOut(network, targets="forces"), MolDatabase().collated_data
 
 
+SHARED = {FastCutoffRepulsion: power, FastCutoffExpRepulsion: exp}
+
+for prior_class in SHARED:
+
+    @case(prior_class)
+    def build(prior_class=prior_class):
+        """A SchNet and a repulsion on its neighbour list, without the
+        pairs of consecutive beads."""
+        network, data = schnet()
+        types = data.atom_types.unique().tolist()
+        generator = torch.Generator().manual_seed(0)
+        statistics = {
+            key: SHARED[prior_class](
+                lambda: torch.rand((), generator=generator).item()
+            )
+            for key in itertools.product(types, types)
+        }
+        prior = GradientsOut(prior_class(statistics, cutoff=5.0))
+        first = torch.arange(data.pos.shape[0] - 1)
+        first = first[data.batch[:-1] == data.batch[1:]]
+        data.neighbor_list[prior.name] = {
+            "index_mapping_exclusions": torch.stack([first, first + 1])
+        }
+        models = torch.nn.ModuleDict({network.name: network, prior.name: prior})
+        model = NeighborSharingSumOut(network.name, models, [prior.name])
+        return model, data
+
+
 def registered():
     return [cls for cls in _PATHS if cls.__module__.startswith("mlcg.")]
 
@@ -269,6 +304,37 @@ def test_flash_matches_standard(cls, device):
     for key, value in standard.items():
         tolerance = {"rtol": 1e-5, "atol": 1e-4} if "forces" in key else {}
         torch.testing.assert_close(fast[key], value, **tolerance)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA")
+@pytest.mark.parametrize("periodic", [False, True])
+@pytest.mark.parametrize("cls", SHARED, ids=lambda cls: cls.__name__)
+def test_shared_neighbor_list_is_searched_once(cls, periodic, monkeypatch):
+    """Prepared for inference, the network and the repulsion on its list
+    read the CSR of one flash search, without a host sync: a CUDA graph is
+    captured."""
+    model, data = CASES[cls]()
+    model, data = model.eval().to("cuda"), data.to("cuda")
+    if periodic:
+        num_graphs = len(data.ptr) - 1
+        data.cell = 30 * torch.eye(3, device="cuda").repeat(num_graphs, 1, 1)
+        data.pbc = torch.ones(num_graphs, 3, dtype=bool, device="cuda")
+    fast = prepare_for_inference(model, data)
+    graphed = capture_cuda_graph(fast, data)
+    assert graphed is not None
+    searches = []
+    search = RadiusCSR.forward
+    monkeypatch.setattr(
+        RadiusCSR,
+        "forward",
+        lambda self, *args: searches.append(1) or search(self, *args),
+    )
+    standard, flash = outputs(model, data), outputs(fast, data)
+    assert len(searches) == 1
+    for values in (flash, outputs(graphed, data)):
+        for key, value in standard.items():
+            tolerance = {"rtol": 1e-5, "atol": 1e-4} if "forces" in key else {}
+            torch.testing.assert_close(values[key], value, **tolerance)
 
 
 # one class per prior kernel file and option not compiled in

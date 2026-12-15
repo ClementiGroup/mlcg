@@ -1,4 +1,9 @@
-from .repulsion import flash_repulsion, flash_exp_repulsion
+from .repulsion import (
+    flash_repulsion,
+    flash_exp_repulsion,
+    flash_fast_cutoff_repulsion,
+    flash_fast_cutoff_exp_repulsion,
+)
 from .harmonic import (
     flash_harmonic_bonds,
     flash_harmonic_angles,

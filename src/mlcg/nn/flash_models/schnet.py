@@ -167,6 +167,12 @@ class StandardSchNetFlash(RadiusGraphFlash):
                     f"{error}; block {i} of {model.name} uses its filter network"
                 )
 
+    def reads_csr(self, model: StandardSchNet) -> bool:
+        """Whether every block reads its filter table."""
+        return all(
+            flash_of(block.conv).tabulated for block in model.interaction_blocks
+        )
+
     def forward(self, model: StandardSchNet, data: AtomicData) -> AtomicData:
         """The blocks get the radius graph as a
         :class:`~mlcg.nn.flash_models.FlashGraph` and read their filter
@@ -174,10 +180,8 @@ class StandardSchNetFlash(RadiusGraphFlash):
         (distances, rbf)`` in row order. The per-edge tensors (and their
         host sync) are computed only if a block has no table in use; with
         tables, energies of graphs whose neighbour search overflowed are NaN."""
-        if all(
-            flash_of(block.conv).tabulated for block in model.interaction_blocks
-        ):
-            row_ptr, col, valid, cell, pbc = self.radius_graph(model, data)
+        if self.reads_csr(model):
+            row_ptr, col, valid, cell, pbc = self.graph(model, data)
             features = None
         else:
             (row_ptr, col, valid, cell, pbc), (_, _, vectors) = self.edges(
