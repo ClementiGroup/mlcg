@@ -72,7 +72,11 @@ inherits nothing. Three rules:
    serves standard calls.
 
 The kernels must reproduce the standard path to float32 accuracy, and be
-differentiable twice if they are used in training.
+differentiable twice if they are used in training. The path of a model
+that reuses a neighbour list (one with ``is_nl_compatible``) must provide
+``neighbor_list(model, data)``, as
+:class:`~mlcg.nn.flash_models.radius.RadiusGraphFlash` does: compiled
+training builds the list with it, outside the graph.
 :meth:`FlashPath.supports` refuses the configurations the path was not
 written for; a refused module keeps its standard path and no path below
 it, and :func:`enable_flash_kernels` says so in a warning. Nothing checks
