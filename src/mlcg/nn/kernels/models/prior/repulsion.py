@@ -4,6 +4,7 @@ import torch
 from ..._triton import tl, triton
 from torch.library import triton_op, wrap_triton
 
+from ...pbc import minimum_image, minimum_image_vectors
 from ...utils import ensure_contiguous
 from .....geometry import compute_distances
 from .....utils import sum_per_graph
@@ -365,3 +366,415 @@ def exp_repulsion_pos_bwd(
 register_pos_backward(
     flash_exp_repulsion, exp_repulsion_pos_bwd, cpu_flash_exp_repulsion
 )
+
+
+ROW_CONFIGS = [
+    triton.Config({"BLOCK": 16}, num_warps=1),
+    triton.Config({"BLOCK": 32}, num_warps=1),
+    triton.Config({"BLOCK": 64}, num_warps=2),
+    triton.Config({"BLOCK": 128}, num_warps=4),
+]
+
+
+@triton.jit
+def fast_cutoff_pair(
+    pos_ptr,
+    atom_types_ptr,
+    exclusion_table_ptr,
+    batch_ptr,
+    cell_ptr,
+    pbc_ptr,
+    a_ptr,
+    b_ptr,
+    i,
+    j,
+    mask,
+    T,
+    W,
+    cutoff,
+    EXP: tl.constexpr,
+    PBC: tl.constexpr,
+):
+    r"""The pairs of bead :math:`i` with its neighbours :math:`j`: which of
+    them are not in the exclusion table (row :math:`\min(i, j)` holds the
+    excluded :math:`\max(i, j)`), their shifted-force energy and
+    :math:`\partial E_{ij} / \partial\mathbf{r}_i`, on the minimum image if
+    ``PBC``. The parameters are read at the types of :math:`(\min, \max)`,
+    as the pair is listed once."""
+    lo = tl.minimum(i, j)
+    hi = tl.maximum(i, j)
+    keep = mask
+    for w in range(W):
+        excluded = tl.load(
+            exclusion_table_ptr + lo * W + w, mask=mask, other=-1
+        )
+        keep = keep & (excluded.to(tl.int64) != hi)
+    dx = tl.load(pos_ptr + 3 * i) - tl.load(
+        pos_ptr + 3 * j, mask=mask, other=0.0
+    )
+    dy = tl.load(pos_ptr + 3 * i + 1) - tl.load(
+        pos_ptr + 3 * j + 1, mask=mask, other=0.0
+    )
+    dz = tl.load(pos_ptr + 3 * i + 2) - tl.load(
+        pos_ptr + 3 * j + 2, mask=mask, other=0.0
+    )
+    dx, dy, dz = dx.to(tl.float32), dy.to(tl.float32), dz.to(tl.float32)
+    if PBC:
+        graph = tl.load(batch_ptr + i)
+        dx, dy, dz = minimum_image(dx, dy, dz, cell_ptr, pbc_ptr, graph)
+    q = tl.sqrt(dx * dx + dy * dy + dz * dz)
+    types = tl.load(atom_types_ptr + lo, mask=mask, other=0) * T + tl.load(
+        atom_types_ptr + hi, mask=mask, other=0
+    )
+    a = tl.load(a_ptr + types, mask=mask, other=1.0).to(tl.float32)
+    if EXP:
+        b = tl.load(b_ptr + types, mask=mask, other=1.0).to(tl.float32)
+        f = exponential(a, b, q)
+        f_c = exponential(a, b, cutoff)
+        energy, slope = shifted_force(
+            f, -a / b * f, f_c, -a / b * f_c, q, cutoff
+        )
+    else:
+        f = power_law(a, q)
+        f_c = power_law(a, cutoff)
+        energy, slope = shifted_force(
+            f, -6 * f / q, f_c, -6 * f_c / cutoff, q, cutoff
+        )
+    slope = slope / q
+    return keep, energy, slope * dx, slope * dy, slope * dz
+
+
+@triton.autotune(configs=ROW_CONFIGS, key=[])
+@triton.jit
+def fast_cutoff_fwd_kernel(
+    pos_ptr,  # *fp32/fp64, [N, 3]
+    atom_types_ptr,  # *i64, [N]
+    row_ptr_ptr,  # *i32, [N + 1]
+    col_ptr,  # *i32, [capacity]
+    exclusion_table_ptr,  # *i32, [N, W]
+    batch_ptr,  # *i64, [N]
+    cell_ptr,  # *fp32, [B, 9], read if PBC
+    pbc_ptr,  # *fp32, [B, 3], read if PBC
+    a_ptr,  # *fp32/fp64, [T, T]: sigma, or alpha if EXP
+    b_ptr,  # *fp32/fp64, [T, T]: r_0 if EXP, else not read
+    energy_ptr,  # *fp32, [N] (written)
+    T,
+    W,
+    cutoff,
+    EXP: tl.constexpr,
+    PBC: tl.constexpr,
+    BLOCK: tl.constexpr,
+):
+    r""":math:`E_i = \sum_{j > i} E_{ij}` over the row of bead :math:`i` in
+    the CSR of a symmetric neighbour list, without the excluded pairs
+    (:func:`fast_cutoff_pair`): each pair is counted once."""
+    i = tl.program_id(0).to(tl.int64)
+    start = tl.load(row_ptr_ptr + i)
+    end = tl.load(row_ptr_ptr + i + 1)
+    total = tl.zeros([BLOCK], dtype=tl.float32)
+    for first in range(start, end, BLOCK):
+        offs = first + tl.arange(0, BLOCK)
+        mask = offs < end
+        j = tl.load(col_ptr + offs, mask=mask, other=0).to(tl.int64)
+        keep, energy, _, _, _ = fast_cutoff_pair(
+            pos_ptr,
+            atom_types_ptr,
+            exclusion_table_ptr,
+            batch_ptr,
+            cell_ptr,
+            pbc_ptr,
+            a_ptr,
+            b_ptr,
+            i,
+            j,
+            mask & (j > i),
+            T,
+            W,
+            cutoff,
+            EXP,
+            PBC,
+        )
+        total += tl.where(keep, energy, 0.0)
+    tl.store(energy_ptr + i, tl.sum(total))
+
+
+@triton.autotune(configs=ROW_CONFIGS, key=[])
+@triton.jit
+def fast_cutoff_pos_bwd_kernel(
+    pos_ptr,  # *fp32/fp64, [N, 3]
+    atom_types_ptr,  # *i64, [N]
+    row_ptr_ptr,  # *i32, [N + 1]
+    col_ptr,  # *i32, [capacity]
+    exclusion_table_ptr,  # *i32, [N, W]
+    batch_ptr,  # *i64, [N]
+    cell_ptr,  # *fp32, [B, 9], read if PBC
+    pbc_ptr,  # *fp32, [B, 3], read if PBC
+    a_ptr,  # *fp32/fp64, [T, T]: sigma, or alpha if EXP
+    b_ptr,  # *fp32/fp64, [T, T]: r_0 if EXP, else not read
+    grad_y_ptr,  # *fp32/fp64, [B]
+    grad_pos_ptr,  # *fp32/fp64, [N, 3] (written)
+    T,
+    W,
+    cutoff,
+    EXP: tl.constexpr,
+    PBC: tl.constexpr,
+    BLOCK: tl.constexpr,
+):
+    r""":math:`\partial E/\partial\mathbf{r}_i = \sum_j \partial E_{ij}
+    /\partial\mathbf{r}_i` over the whole row of bead :math:`i` (the list
+    is symmetric), gathered per bead: no atomic adds."""
+    i = tl.program_id(0).to(tl.int64)
+    start = tl.load(row_ptr_ptr + i)
+    end = tl.load(row_ptr_ptr + i + 1)
+    gx = tl.zeros([BLOCK], dtype=tl.float32)
+    gy = tl.zeros([BLOCK], dtype=tl.float32)
+    gz = tl.zeros([BLOCK], dtype=tl.float32)
+    for first in range(start, end, BLOCK):
+        offs = first + tl.arange(0, BLOCK)
+        mask = offs < end
+        j = tl.load(col_ptr + offs, mask=mask, other=0).to(tl.int64)
+        keep, _, x, y, z = fast_cutoff_pair(
+            pos_ptr,
+            atom_types_ptr,
+            exclusion_table_ptr,
+            batch_ptr,
+            cell_ptr,
+            pbc_ptr,
+            a_ptr,
+            b_ptr,
+            i,
+            j,
+            mask,
+            T,
+            W,
+            cutoff,
+            EXP,
+            PBC,
+        )
+        gx += tl.where(keep, x, 0.0)
+        gy += tl.where(keep, y, 0.0)
+        gz += tl.where(keep, z, 0.0)
+    s = tl.load(grad_y_ptr + tl.load(batch_ptr + i)).to(tl.float32)
+    tl.store(grad_pos_ptr + 3 * i, s * tl.sum(gx))
+    tl.store(grad_pos_ptr + 3 * i + 1, s * tl.sum(gy))
+    tl.store(grad_pos_ptr + 3 * i + 2, s * tl.sum(gz))
+
+
+@triton_op("mlcg_kernels::flash_fast_cutoff", mutates_args={})
+@ensure_contiguous
+def flash_fast_cutoff(
+    pos: torch.Tensor,
+    atom_types: torch.Tensor,
+    row_ptr: torch.Tensor,
+    col: torch.Tensor,
+    exclusion_table: torch.Tensor,
+    batch: torch.Tensor,
+    cell: torch.Tensor,
+    pbc: torch.Tensor,
+    a: torch.Tensor,
+    b: torch.Tensor,
+    num_graphs: int,
+    cutoff: float,
+    exp: bool = False,
+) -> torch.Tensor:
+    r"""Repulsion energy per graph on a shared neighbour list,
+    :math:`E_g = \sum_{i < j} f(r_{ij}) - f(r_c) - (r_{ij} - r_c) f'(r_c)`,
+    over the pairs of the destination CSR (``row_ptr``, ``col``, int32) of
+    a symmetric neighbour list of radius ``cutoff`` :math:`r_c` that are
+    not in ``exclusion_table`` (``[N, W]`` int32: row ``i`` holds the
+    excluded ``j > i``, padded with -1). :math:`f` is the power law
+    :math:`(\sigma_{ij} / r)^6` with ``a`` = ``sigma`` (``b`` not read), or,
+    if ``exp``, :math:`(6/\alpha_{ij}) \exp(\alpha_{ij} (1 - r/r_{0,ij}))`
+    with ``a`` = ``alpha``, ``b`` = ``r_0``: per-type tables ``[T, T]``.
+    ``cell`` and ``pbc`` are those of
+    :func:`~mlcg.nn.kernels.pbc.periodic_cells` (minimum image, empty
+    without a cell)."""
+    num_beads = pos.shape[0]
+    energy = torch.empty(num_beads, device=pos.device, dtype=torch.float32)
+    wrap_triton(fast_cutoff_fwd_kernel)[(num_beads,)](
+        pos,
+        atom_types,
+        row_ptr,
+        col,
+        exclusion_table,
+        batch,
+        cell,
+        pbc,
+        a,
+        b,
+        energy,
+        a.shape[0],
+        exclusion_table.shape[1],
+        cutoff,
+        EXP=exp,
+        PBC=cell.numel() > 0,
+    )
+    return sum_per_graph(energy, batch, num_graphs)
+
+
+@triton_op("mlcg_kernels::fast_cutoff_pos_bwd", mutates_args={})
+@ensure_contiguous
+def fast_cutoff_pos_bwd(
+    pos: torch.Tensor,
+    atom_types: torch.Tensor,
+    row_ptr: torch.Tensor,
+    col: torch.Tensor,
+    exclusion_table: torch.Tensor,
+    batch: torch.Tensor,
+    cell: torch.Tensor,
+    pbc: torch.Tensor,
+    a: torch.Tensor,
+    b: torch.Tensor,
+    grad_y: torch.Tensor,
+    num_graphs: int,
+    cutoff: float,
+    exp: bool = False,
+) -> torch.Tensor:
+    r"""Gradient of :func:`flash_fast_cutoff` w.r.t. ``pos``,
+    :math:`\sum_g \bar{E}_g \partial E_g/\partial\mathbf{r}` with
+    :math:`\bar{E}_g` = ``grad_y``."""
+    num_beads = pos.shape[0]
+    grad_pos = torch.empty(num_beads, 3, device=pos.device, dtype=pos.dtype)
+    wrap_triton(fast_cutoff_pos_bwd_kernel)[(num_beads,)](
+        pos,
+        atom_types,
+        row_ptr,
+        col,
+        exclusion_table,
+        batch,
+        cell,
+        pbc,
+        a,
+        b,
+        grad_y,
+        grad_pos,
+        a.shape[0],
+        exclusion_table.shape[1],
+        cutoff,
+        EXP=exp,
+        PBC=cell.numel() > 0,
+    )
+    return grad_pos
+
+
+def fast_cutoff_pairs(
+    pos, atom_types, row_ptr, col, exclusion_table, batch, cell, pbc
+):
+    """The pairs ``i < j`` of the CSR of a symmetric neighbour list that
+    are not in the exclusion table, as the leading arguments of the
+    pair-list CPU kernels: each pair is two points of its own, its
+    minimum-image vector and the origin (``pos [2 E, 3]``, with their
+    types, ``index_mapping`` and ``mapping_batch``). One host sync: the
+    number of edges."""
+    num_edges = int(row_ptr[-1])
+    i = torch.repeat_interleave(
+        torch.arange(len(row_ptr) - 1, device=col.device),
+        row_ptr.diff(),
+        output_size=num_edges,
+    )
+    j = col[:num_edges].long()
+    keep = (i < j) & (exclusion_table[i] != j[:, None]).all(dim=1)
+    i, j = i[keep], j[keep]
+    vectors = minimum_image_vectors(pos[i] - pos[j], cell, pbc, batch[i])
+    first = torch.arange(len(i), device=col.device)
+    return (
+        torch.cat([vectors, torch.zeros_like(vectors)]),
+        torch.cat([atom_types[i], atom_types[j]]),
+        torch.stack([first, first + len(i)]),
+        batch[i],
+    )
+
+
+@flash_fast_cutoff.register_kernel("cpu")
+def cpu_flash_fast_cutoff(
+    pos,
+    atom_types,
+    row_ptr,
+    col,
+    exclusion_table,
+    batch,
+    cell,
+    pbc,
+    a,
+    b,
+    num_graphs,
+    cutoff,
+    exp=False,
+):
+    """:func:`flash_fast_cutoff` in torch."""
+    pairs = fast_cutoff_pairs(
+        pos, atom_types, row_ptr, col, exclusion_table, batch, cell, pbc
+    )
+    if exp:
+        return cpu_flash_exp_repulsion(*pairs, a, b, num_graphs, cutoff=cutoff)
+    return cpu_flash_repulsion(*pairs, a, num_graphs, cutoff=cutoff)
+
+
+register_pos_backward(
+    flash_fast_cutoff, fast_cutoff_pos_bwd, cpu_flash_fast_cutoff
+)
+
+
+def flash_fast_cutoff_repulsion(
+    pos,
+    atom_types,
+    row_ptr,
+    col,
+    exclusion_table,
+    batch,
+    cell,
+    pbc,
+    sigma,
+    num_graphs,
+    cutoff,
+) -> torch.Tensor:
+    r"""Power-law repulsion energy per graph on a shared neighbour list:
+    :func:`flash_fast_cutoff` with :math:`f(r) = (\sigma_{ij} / r)^6`."""
+    return flash_fast_cutoff(
+        pos,
+        atom_types,
+        row_ptr,
+        col,
+        exclusion_table,
+        batch,
+        cell,
+        pbc,
+        sigma,
+        sigma,
+        num_graphs,
+        cutoff,
+    )
+
+
+def flash_fast_cutoff_exp_repulsion(
+    pos,
+    atom_types,
+    row_ptr,
+    col,
+    exclusion_table,
+    batch,
+    cell,
+    pbc,
+    alpha,
+    r_0,
+    num_graphs,
+    cutoff,
+) -> torch.Tensor:
+    r"""Exponential repulsion energy per graph on a shared neighbour list:
+    :func:`flash_fast_cutoff` with
+    :math:`f(r) = (6/\alpha_{ij}) \exp(\alpha_{ij} (1 - r/r_{0,ij}))`."""
+    return flash_fast_cutoff(
+        pos,
+        atom_types,
+        row_ptr,
+        col,
+        exclusion_table,
+        batch,
+        cell,
+        pbc,
+        alpha,
+        r_0,
+        num_graphs,
+        cutoff,
+        exp=True,
+    )

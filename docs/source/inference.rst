@@ -94,8 +94,7 @@ the inference state, freezes the copy in eval mode, compiles it (with
        model without tables, or a very large system in the neighbour
        search's checked mode) runs without the graph, with a warning.
    * - prior kernels
-     - Every prior of :mod:`mlcg.nn.prior` but the two named on the right
-       uses a fused kernel: harmonic
+     - Every prior of :mod:`mlcg.nn.prior` uses a fused kernel: harmonic
        bonds, angles (cosine, raw and shifted raw) and impropers
        (shifted or not), general bonds and angles, dihedrals, periodic
        angles, quartic bonds, angles and raw angles, restricted bending,
@@ -103,9 +102,10 @@ the inference state, freezes the copy in eval mode, compiles it (with
        cutoff, scaled). With ``specialize_priors`` (simulations) the
        parameters of the specialised priors are also gathered per
        interaction once, for the molecule simulated.
-     - Periodic data runs the standard prior code. ``FastCutoffRepulsion``
-       and ``FastCutoffExpRepulsion``, which share the network's neighbour
-       list, keep their standard code.
+     - Periodic data runs the standard prior code, except for
+       ``FastCutoffRepulsion`` and ``FastCutoffExpRepulsion``, whose
+       kernel runs on the neighbour list of a flash network, periodic or
+       not (see ``NeighborSharingSumOut`` below).
 
 Measured on an RTX 3090 with the production 5-bead and Cα SchNet models:
 inside OpenMM, the step with ``flash=True`` is 4.3–6.5× faster than with
@@ -125,12 +125,13 @@ Which models
 - Priors: as in the table.
 - Other modules run their standard code; a model can mix both (e.g. a
   ``SumOut`` of a flash SchNet and priors without kernels).
-- ``NeighborSharingSumOut``: correct, but nothing is shared. The flash
-  network runs its own neighbour search and does not read
-  ``data.neighbor_list``; the standard list is still computed at every
-  call for the shared priors (``FastCutoffRepulsion``,
-  ``FastCutoffExpRepulsion``, which have no kernel), and its host
-  synchronization prevents the CUDA graph.
+- ``NeighborSharingSumOut``: the flash network's neighbour search is run
+  once per call and shared: the shared priors (``FastCutoffRepulsion``,
+  ``FastCutoffExpRepulsion``) run their kernel on its CSR, also on
+  periodic data. If the network reads its filter tables, nothing else is
+  built: no host synchronization, so the CUDA graph applies. A network
+  without tables needs the per-edge list as well, which costs one host
+  synchronization.
 
 Accuracy and saving
 -------------------
@@ -138,6 +139,9 @@ Accuracy and saving
 - Forces and energies match the standard model within float32 rounding;
   with tables, within the table tolerance (``tolerance`` argument of
   :func:`~mlcg.nn.optimize_for_inference`).
+- The flash path runs in single precision (float32) only. Double
+  precision (float64) models are not supported for now: run them on the
+  standard path.
 - Under TF32 matrix products (``torch.set_float32_matmul_precision("high")``),
   two runs of the same model can differ by ~1e-4 relative, flash or not.
 - The flash state is never saved. ``torch.save`` of an optimized model

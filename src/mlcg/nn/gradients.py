@@ -167,12 +167,13 @@ class NeighborSharingSumOut(SumOut):
     data can be reused by other models.
 
     With the flash kernels (:func:`~mlcg.nn.flash_models.enable_flash_kernels`,
-    :func:`~mlcg.nn.flash_models.optimize_for_inference`) nothing is shared:
-    the network's flash path runs its own neighbour search, in its own
-    format, and does not read ``data.neighbor_list``. The list computed here
-    then serves the shared models only, so there are two searches per call,
-    and its host synchronization prevents the CUDA graph. The results are
-    the same.
+    :func:`~mlcg.nn.flash_models.optimize_for_inference`) the list is the
+    network's flash search
+    (:func:`~mlcg.nn.flash_models.radius.fill_neighbor_lists`), and the
+    shared models run their kernels on its CSR. If the network reads only
+    the CSR as well (its filter tables), nothing else is stored: no host
+    synchronization, so a CUDA graph can be captured. Otherwise the search
+    is also converted to a standard list. The results are the same.
 
     Parameters
     ----------
@@ -254,23 +255,28 @@ class NeighborSharingSumOut(SumOut):
             own_nl_models=getattr(model, "own_nl_models", None),
         )
 
-    def _network_neighbor_list(self, data: AtomicData):
-        model = self.models[self.nls_model_key]
-        network = getattr(model, "model", model)  # unwrap GradientsOut
-        # extract cutoff:
-        nl = network.neighbor_list(
-            data,
-            network.rbf_layer.cutoff.cutoff_upper,
-            network.max_num_neighbors,
-        )[network.name]
-        return network.name, nl
+    def _reads_csr(self, network: torch.nn.Module, data: AtomicData) -> bool:
+        """Whether every reader of the shared list reads the CSR of the
+        network's flash search: the network itself, and every shared model
+        on its flash path."""
+        from .flash_models.path import flash_of
+
+        flash = flash_of(network)
+        if flash is None or not flash.reads_csr(network):
+            return False
+        shared = (self.models[key] for key in self.shared_nl_models)
+        paths = [flash_of(getattr(model, "model", model)) for model in shared]
+        return all(path is not None and path.handles(data) for path in paths)
 
     def forward(self, data: AtomicData) -> AtomicData:
-        original_nl = data.neighbor_list
-        network_name, shared_nl = self._network_neighbor_list(data)
+        from .flash_models.radius import fill_neighbor_lists
 
-        new_nl = dict(original_nl)
-        new_nl[network_name] = shared_nl
+        original_nl = data.neighbor_list
+        model = self.models[self.nls_model_key]
+        network = getattr(model, "model", model)  # unwrap GradientsOut
+        fill_neighbor_lists([network], data, self._reads_csr(network, data))
+        new_nl = data.neighbor_list
+        shared_nl = new_nl[network.name]
         shared_names = [self.models[key].name for key in self.shared_nl_models]
         for name in shared_names:
             entry = dict(shared_nl)

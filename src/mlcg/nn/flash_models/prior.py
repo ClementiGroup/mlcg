@@ -8,6 +8,8 @@ from ...data import AtomicData, get_num_graphs
 from ..kernels.models.prior import (
     flash_dihedral,
     flash_exp_repulsion,
+    flash_fast_cutoff_exp_repulsion,
+    flash_fast_cutoff_repulsion,
     flash_harmonic_angles,
     flash_harmonic_angles_raw,
     flash_harmonic_bonds,
@@ -41,7 +43,9 @@ from ..prior import (
     ShiftedHarmonicAnglesRaw,
 )
 from ..prior.harmonic import HarmonicAnglesRaw, ShiftedPeriodicHarmonicImpropers
+from ..prior.repulsion import FastCutoffExpRepulsion, FastCutoffRepulsion
 from .path import FlashPath, flash_path_for
+from .radius import RadiusGraphFlash
 
 
 class PriorFlash(FlashPath):
@@ -176,24 +180,85 @@ class CutoffExpRepulsionFlash(ExpRepulsionFlash):
         }
 
 
+class FastCutoffFlash(PriorFlash):
+    """Flash path of a repulsion on the network's neighbour list
+    (:class:`~mlcg.nn.gradients.NeighborSharingSumOut`), for the calls whose
+    entry of ``data.neighbor_list`` holds the CSR of the network's flash
+    search (``row_ptr``, ``col``, ``valid``): no host sync, periodic cells
+    as in :mod:`~mlcg.nn.kernels.pbc`. Inference only: the kernels have no
+    double backward."""
+
+    def handles(self, data: AtomicData) -> bool:
+        return not self.training
+
+    def forward(self, prior, data: AtomicData) -> AtomicData:
+        neighbor_list = data.neighbor_list[prior.name]
+        _, cell, pbc = RadiusGraphFlash.cells(data)
+        energy = self.op(
+            data.pos,
+            data.atom_types,
+            neighbor_list["row_ptr"],
+            neighbor_list["col"],
+            prior.exclusion_table(data),
+            data.batch,
+            cell,
+            pbc,
+            num_graphs=get_num_graphs(data),
+            cutoff=float(neighbor_list["rcut"]),
+            **self.arguments(prior, data),
+        )
+        data.out[prior.name] = {"energy": energy * neighbor_list["valid"]}
+        return data
+
+
+@flash_path_for(FastCutoffRepulsion)
+class FastCutoffRepulsionFlash(FastCutoffFlash):
+    """Flash path of :class:`~mlcg.nn.prior.repulsion.FastCutoffRepulsion`."""
+
+    op = staticmethod(flash_fast_cutoff_repulsion)
+
+    def arguments(self, prior, data: AtomicData) -> dict:
+        return {"sigma": prior.sigma}
+
+
+@flash_path_for(FastCutoffExpRepulsion)
+class FastCutoffExpRepulsionFlash(FastCutoffFlash):
+    """Flash path of
+    :class:`~mlcg.nn.prior.repulsion.FastCutoffExpRepulsion`."""
+
+    op = staticmethod(flash_fast_cutoff_exp_repulsion)
+
+    def arguments(self, prior, data: AtomicData) -> dict:
+        return {"alpha": prior.alpha, "r_0": prior.r_0}
+
+
+class PolynomialFlash(PriorFlash):
+    """Flash path of the :class:`~mlcg.nn.prior.polynomial.Polynomial`
+    priors: the per-type tables of the prior, or the per-interaction
+    buffers of a specialised one."""
+
+    def arguments(self, prior, data: AtomicData) -> dict:
+        if hasattr(prior, "v_0"):
+            return {"ks": prior.ks, "v_0": prior.v_0}
+        return {"ks": prior.ks.t(), "v_0": prior.v_0s}
+
+
 @flash_path_for(QuarticBonds)
-class QuarticBondsFlash(PriorFlash):
+class QuarticBondsFlash(PolynomialFlash):
     """Flash path of :class:`~mlcg.nn.prior.polynomial.QuarticBonds`."""
 
     op = staticmethod(flash_quartic_bonds)
 
     def arguments(self, prior, data: AtomicData) -> dict:
-        return {"ks": prior.ks, "x_0": prior.x_0, "v_0": prior.v_0}
+        x_0 = prior.x_0 if hasattr(prior, "x_0") else prior.x_0s
+        return {**super().arguments(prior, data), "x_0": x_0}
 
 
 @flash_path_for(QuarticAngles)
-class QuarticAnglesFlash(PriorFlash):
+class QuarticAnglesFlash(PolynomialFlash):
     """Flash path of :class:`~mlcg.nn.prior.polynomial.QuarticAngles`."""
 
     op = staticmethod(flash_quartic_angles)
-
-    def arguments(self, prior, data: AtomicData) -> dict:
-        return {"ks": prior.ks, "v_0": prior.v_0}
 
 
 @flash_path_for(QuarticRawAngles)

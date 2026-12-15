@@ -19,4 +19,6 @@ from .prior import (
     flash_quartic_angles,
     flash_quartic_angles_raw,
     flash_exp_repulsion,
+    flash_fast_cutoff_repulsion,
+    flash_fast_cutoff_exp_repulsion,
 )

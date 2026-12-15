@@ -164,6 +164,9 @@ class QuarticAngles(Polynomial):
     (order 3 Polynomial priors of degree 4)
     """
 
+    name = "angles"
+    _order = 3
+
     def __init__(self, statistics, name="angles", n_degs: int = 4) -> None:
         super(QuarticAngles, self).__init__(
             statistics, name, order=3, n_degs=n_degs
@@ -213,6 +216,9 @@ class QuarticRawAngles(Polynomial):
     """Wrapper class for angle priors
     (order 3 Polynomial priors of degree 4)
     """
+
+    name = "angles"
+    _order = 3
 
     def __init__(self, statistics, name="angles", n_degs: int = 4) -> None:
         super(QuarticRawAngles, self).__init__(
@@ -266,6 +272,9 @@ class QuarticBonds(Polynomial):
     is missing, :math:`r_0 = 0` is used, which recovers the plain
     polynomial in :math:`r`.
     """
+
+    name = "bonds"
+    _order = 2
 
     def __init__(self, statistics, name="bonds", n_degs: int = 4) -> None:
         super(QuarticBonds, self).__init__(

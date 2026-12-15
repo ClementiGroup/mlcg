@@ -3,7 +3,7 @@ import torch
 from torch_geometric.data.collate import collate
 import pytest
 
-from mlcg.nn.schnet import StandardSchNet
+from mlcg.nn.schnet import RBFRegularizedSchNet, StandardSchNet
 from mlcg.nn.radial_basis import ExpNormalBasis
 from mlcg.nn.gradients import GradientsOut, SumOut
 from mlcg.nn.prior import HarmonicBonds
@@ -14,6 +14,7 @@ from mlcg.nn.flash_models import (
 )
 from mlcg.nn.cutoff import IdentityCutoff
 from mlcg.geometry import Topology
+from mlcg.geometry.internal_coordinates import compute_distances
 from mlcg.data.atomic_data import AtomicData
 from mlcg.data._keys import ENERGY_KEY, FORCE_KEY
 from mlcg.mol_utils import MolDatabase
@@ -115,6 +116,93 @@ def test_flash_force_training_gradients():
     # tests_benchmarks/30_edges/grad_check.log)
     standard_error = (standard - reference).abs().max()
     assert (flash - reference).abs().max() <= 2 * standard_error
+
+
+def random_batch(sizes, box, excluded_order):
+    """Random beads in a cube of side ``box`` (a periodic cell from 10, twice
+    the cutoff), chained ones excluded if ``excluded_order`` is 2."""
+    points = []
+    for n in sizes:
+        extra = {}
+        if box >= 10:
+            extra = {
+                "cell": box * torch.eye(3),
+                "pbc": torch.ones(3, dtype=bool),
+            }
+        if excluded_order > 1:
+            chain = torch.stack([torch.arange(n - 1), torch.arange(1, n)])
+            extra["excluded_pairs"] = {
+                "excluded_order": excluded_order,
+                "index_mapping": chain,
+            }
+        points.append(
+            AtomicData.from_points(
+                pos=box * torch.rand(n, 3),
+                atom_types=torch.randint(1, 5, (n,)),
+                **extra,
+            )
+        )
+    return collate(AtomicData, points, increment=True, add_batch=True)[0]
+
+
+def assert_same_list(nl, reference, data):
+    def sorted_edges(nl):
+        src, dst = nl["index_mapping"]
+        order = torch.argsort(src * data.pos.shape[0] + dst)
+        distances = compute_distances(
+            data.pos, nl["index_mapping"], nl["cell_shifts"]
+        )
+        return nl["index_mapping"][:, order], distances[order]
+
+    (edges, distances), (reference_edges, reference_distances) = map(
+        sorted_edges, (nl, reference)
+    )
+    assert torch.equal(edges, reference_edges)
+    torch.testing.assert_close(distances, reference_distances)
+    assert nl["excluded_order"] == reference["excluded_order"]
+
+
+def assert_reuse_matches_own_search(model, nl, data):
+    assert model.model.is_nl_compatible(nl)
+
+    def forces(neighbor_list):
+        sample = data.clone()
+        sample.neighbor_list = neighbor_list
+        return model(sample).out[model.name][FORCE_KEY]
+
+    torch.testing.assert_close(forces({model.name: nl}), forces({}))
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="Triton kernels")
+@pytest.mark.parametrize("network", [StandardSchNet, RBFRegularizedSchNet])
+@pytest.mark.parametrize(
+    "box, excluded_order",
+    [(3, 1), (10, 1), (3, 2)],
+    ids=["open", "periodic", "excluded_pairs"],
+)
+def test_flash_search_and_its_list(network, box, excluded_order):
+    """Batches with the bead count of the last one but larger graphs
+    resize the search in train and eval mode (the standard energies, not
+    NaN); the path's ``neighbor_list`` is the standard one, and the exact
+    kernels give the same forces on it as on their own search."""
+    torch.manual_seed(0)
+    schnet = network(
+        ExpNormalBasis(cutoff=5),
+        standard_cutoff,
+        [32, 32],
+        excluded_order=excluded_order,
+    ).cuda()
+    flash = enable_flash_kernels(copy.deepcopy(schnet))
+    model = GradientsOut(flash, targets=FORCE_KEY)
+    for sizes, training in (([10, 10], True), ([5, 15], True), ([20], False)):
+        flash.train(training)
+        data = random_batch(sizes, box, excluded_order).to("cuda")
+        energy = flash(data.clone()).out[flash.name][ENERGY_KEY]
+        expected = schnet(data.clone()).out[schnet.name][ENERGY_KEY]
+        torch.testing.assert_close(energy, expected)
+        nl = flash_of(flash).neighbor_list(flash, data)[flash.name]
+        assert_same_list(nl, schnet.neighbor_list(data, 5.0)[schnet.name], data)
+        assert_reuse_matches_own_search(model, nl, data)
 
 
 def test_flash_reaches_nested_modules():
@@ -225,6 +313,16 @@ def test_stored_exclusions():
     _, flash = _excluded_models(1)
     prepare_flash_paths(flash.model, AtomicData())
     assert flash_of(flash.model).neighbors.exclusions is None
+
+
+def test_flash_training_checks_excluded_order():
+    """Training without a neighbour list in the data checks the order of
+    its excluded pairs, as the standard model does."""
+    normal, flash = _excluded_models(3)
+    data = _excluded_data(2)
+    for model in (normal, flash):
+        with pytest.raises(ValueError):
+            model(copy.deepcopy(data))
 
 
 def test_flash_without_triton():

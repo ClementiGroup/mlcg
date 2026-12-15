@@ -558,6 +558,28 @@ class _BaseFastRepulsion:
         table[lo_s, slot] = hi_s.to(dtype)
         return table
 
+    def exclusion_table(self, data: AtomicData) -> torch.Tensor:
+        """The exclusion table of ``data``, built once and kept in this
+        prior's entry of ``data.neighbor_list``."""
+        neighbor_list = data.neighbor_list[self.name]
+        if neighbor_list.get("exclusion_table") is None:
+            neighbor_list["exclusion_table"] = self.build_exclusion_table(
+                neighbor_list["index_mapping_exclusions"], data.pos.shape[0]
+            )
+        return neighbor_list["exclusion_table"]
+
+    def flash_for(self, data: AtomicData):
+        """The flash path, if it takes this call: it is attached, handles
+        ``data``, and the shared entry holds the CSR of a flash search."""
+        flash = flash_of(self)
+        if (
+            flash is not None
+            and "row_ptr" in data.neighbor_list[self.name]
+            and flash.handles(data)
+        ):
+            return flash
+        return None
+
     @staticmethod
     def pair_mask(
         geometric_nls: torch.Tensor,
@@ -609,13 +631,10 @@ class FastCutoffRepulsion(CutoffRepulsion, _BaseFastRepulsion):
             example/structure
         """
 
-        exclusion_table = data.neighbor_list[self.name].get("exclusion_table")
-        if exclusion_table is None:
-            exclusion_table = self.build_exclusion_table(
-                data.neighbor_list[self.name]["index_mapping_exclusions"],
-                data.pos.shape[0],
-            )
-            data.neighbor_list[self.name]["exclusion_table"] = exclusion_table
+        flash = self.flash_for(data)
+        if flash is not None:
+            return flash(self, data)
+        exclusion_table = self.exclusion_table(data)
         # the network neighbor list is shared under this prior's name
         # (see `NeighborSharingSumOutSumOut`)
         mask = self.pair_mask(
@@ -682,13 +701,10 @@ class FastCutoffExpRepulsion(CutoffExpRepulsion, _BaseFastRepulsion):
             example/structure
         """
 
-        exclusion_table = data.neighbor_list[self.name].get("exclusion_table")
-        if exclusion_table is None:
-            exclusion_table = self.build_exclusion_table(
-                data.neighbor_list[self.name]["index_mapping_exclusions"],
-                data.pos.shape[0],
-            )
-            data.neighbor_list[self.name]["exclusion_table"] = exclusion_table
+        flash = self.flash_for(data)
+        if flash is not None:
+            return flash(self, data)
+        exclusion_table = self.exclusion_table(data)
         # the network neighbor list is shared under this prior's name
         # (see `NeighborSharingSumOutSumOut`)
         mask = self.pair_mask(
