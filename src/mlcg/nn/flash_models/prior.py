@@ -4,6 +4,10 @@ Flash paths of the priors of :mod:`mlcg.nn.prior`
 class that has one.
 """
 
+from typing import Optional
+
+import torch
+
 from ...data import AtomicData, get_num_graphs
 from ..kernels.models.prior import (
     flash_dihedral,
@@ -44,7 +48,8 @@ from ..prior import (
 )
 from ..prior.harmonic import HarmonicAnglesRaw, ShiftedPeriodicHarmonicImpropers
 from ..prior.repulsion import FastCutoffExpRepulsion, FastCutoffRepulsion
-from .path import FlashPath, flash_path_for
+from ..kernels.pbc import cell_validity, check_cells, periodic_cells
+from .path import TABLE_TOLERANCE, FlashPath, flash_path_for
 from .radius import RadiusGraphFlash
 
 
@@ -52,27 +57,50 @@ class PriorFlash(FlashPath):
     """Flash path of a prior: its energy from the fused op ``op``, with the
     arguments its family builds in :meth:`arguments` from the parameters of
     ``data2parameters`` (per-type tables or the per-interaction buffers of
-    a specialised prior). The ops have no periodic cell shifts, so periodic
-    data runs the standard path."""
+    a specialised prior). With a periodic cell the atoms of an interaction
+    are taken at their images nearest to its first atom
+    (:func:`~mlcg.nn.kernels.pbc.minimum_image`). The cell must be in
+    reduced form: :meth:`prepare` raises otherwise, and a call gives NaN
+    energies. The standard path rounds fractional coordinates instead: the
+    same image in an orthorhombic cell, and in a tilted one for
+    interactions shorter than a quarter of the cell."""
 
     op = None
 
-    def handles(self, data: AtomicData) -> bool:
-        return data.get("pbc") is None or data.get("cell") is None
+    def prepare(
+        self,
+        prior,
+        data: AtomicData,
+        num_knots: Optional[int] = None,
+        tolerance: float = TABLE_TOLERANCE,
+    ):
+        """Raises ``ValueError`` for a periodic cell the kernels can't use."""
+        check_cells(data.get("cell"), data.get("pbc"), 0.0)
 
     def arguments(self, prior, data: AtomicData) -> dict:
         raise NotImplementedError
 
     def forward(self, prior, data: AtomicData) -> AtomicData:
         neighbor_list = data.neighbor_list[prior.name]
+        num_graphs = get_num_graphs(data)
+        # as the standard path: no image without both a cell and pbc
+        cell = data.get("cell") if data.get("pbc") is not None else None
+        cell, pbc = periodic_cells(
+            cell, data.get("pbc"), num_graphs, data.pos.device
+        )
         energy = self.op(
             data.pos,
             data.atom_types,
             neighbor_list["index_mapping"],
             neighbor_list["mapping_batch"],
-            num_graphs=get_num_graphs(data),
+            cell,
+            pbc,
+            num_graphs=num_graphs,
             **self.arguments(prior, data),
         )
+        if cell.numel():
+            valid = cell_validity(cell, pbc, 0.0)
+            energy = energy * torch.where(valid, 1.0, torch.nan)
         data.out.setdefault(prior.name, {})["energy"] = energy
         return data
 

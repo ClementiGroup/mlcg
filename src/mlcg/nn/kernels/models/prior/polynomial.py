@@ -11,7 +11,7 @@ from ..._triton import tl, triton
 from torch.library import triton_op, wrap_triton
 
 from ...utils import ensure_contiguous
-from .coordinate import COORDINATES, add_coordinate_gradient, coordinate
+from .coordinate import add_coordinate_gradient, coordinate, torch_coordinate
 from .utils import (
     BLOCK_CONFIGS,
     block_offsets,
@@ -28,6 +28,9 @@ from .utils import (
 def polynomial_fwd_kernel(
     pos_ptr,  # *fp32/fp64, [N, 3]
     index_mapping_ptr,  # *i32/i64, [2, E] or [3, E]
+    mapping_batch_ptr,  # *i32/i64, [E], read if PBC
+    cell_ptr,  # *fp32, [B, 9], read if PBC
+    pbc_ptr,  # *fp32, [B, 3], read if PBC
     ks_ptr,  # *fp32/fp64, [N_DEGS, E]
     x_0_ptr,  # *fp32/fp64, [E]
     v_0_ptr,  # *fp32/fp64, [E]
@@ -35,13 +38,25 @@ def polynomial_fwd_kernel(
     E,
     N_DEGS: tl.constexpr,
     COORDINATE: tl.constexpr,
+    PBC: tl.constexpr,
     BLOCK: tl.constexpr,
 ):
     r""":math:`E = V_0 + \sum_{n=1}^{N} k_n (q - x_0)^n` (Horner)."""
     offs, mask = block_offsets(E, BLOCK)
     x_0 = tl.load(x_0_ptr + offs, mask=mask, other=0.0).to(tl.float32)
     v_0 = tl.load(v_0_ptr + offs, mask=mask, other=0.0).to(tl.float32)
-    q = coordinate(pos_ptr, index_mapping_ptr, offs, mask, E, COORDINATE)
+    q = coordinate(
+        pos_ptr,
+        index_mapping_ptr,
+        mapping_batch_ptr,
+        cell_ptr,
+        pbc_ptr,
+        offs,
+        mask,
+        E,
+        COORDINATE,
+        PBC,
+    )
     u = q - x_0
     energy = tl.zeros([BLOCK], dtype=tl.float32)
     for d in tl.static_range(N_DEGS):
@@ -59,6 +74,8 @@ def flash_polynomial(
     atom_types: torch.Tensor,
     index_mapping: torch.Tensor,
     mapping_batch: torch.Tensor,
+    cell: torch.Tensor,
+    pbc: torch.Tensor,
     ks: torch.Tensor,
     x_0: torch.Tensor,
     v_0: torch.Tensor,
@@ -71,7 +88,10 @@ def flash_polynomial(
     (:math:`q = r_{ij}`), ``"cos_angle"`` (:math:`\cos\theta_{ijk}`) or
     ``"raw_angle"`` (:math:`\theta_{ijk}`). ``ks``, ``x_0``, ``v_0`` are
     per-type tables ``[N, T, ..., T]``, ``[T, ..., T]``, ``[T, ..., T]``
-    or per-interaction values ``[N, E]``, ``[E]``, ``[E]``."""
+    or per-interaction values ``[N, E]``, ``[E]``, ``[E]``. ``cell``,
+    ``pbc`` are those of :func:`~mlcg.nn.kernels.pbc.periodic_cells`
+    (empty without a cell): the atoms of an interaction are taken at
+    their periodic images nearest to its first atom."""
     if v_0.ndim != 1:
         ks, x_0, v_0 = per_interaction(atom_types, index_mapping, ks, x_0, v_0)
     E = index_mapping.shape[1]
@@ -79,6 +99,9 @@ def flash_polynomial(
     wrap_triton(polynomial_fwd_kernel)[grid(E)](
         pos,
         index_mapping,
+        mapping_batch,
+        cell,
+        pbc,
         ks,
         x_0,
         v_0,
@@ -86,6 +109,7 @@ def flash_polynomial(
         E,
         N_DEGS=ks.shape[0],
         COORDINATE=coordinate,
+        PBC=cell.numel() > 0,
     )
     return per_graph(energy, mapping_batch, num_graphs)
 
@@ -96,6 +120,8 @@ def cpu_flash_polynomial(
     atom_types,
     index_mapping,
     mapping_batch,
+    cell,
+    pbc,
     ks,
     x_0,
     v_0,
@@ -106,7 +132,10 @@ def cpu_flash_polynomial(
     :math:`E = V_0 + \sum_{n=1}^{N} k_n (q - x_0)^n`."""
     if v_0.ndim != 1:
         ks, x_0, v_0 = per_interaction(atom_types, index_mapping, ks, x_0, v_0)
-    u = COORDINATES[coordinate](pos, index_mapping) - x_0
+    q = torch_coordinate(
+        coordinate, pos, index_mapping, mapping_batch, cell, pbc
+    )
+    u = q - x_0
     energy = torch.zeros_like(u)
     for k_n in ks.flip(0):
         energy = (energy + k_n) * u
@@ -124,6 +153,8 @@ def polynomial_pos_bwd_kernel(
     pos_ptr,  # *fp32/fp64, [N, 3]
     index_mapping_ptr,  # *i32/i64, [2, E] or [3, E]
     mapping_batch_ptr,  # *i32/i64, [E]
+    cell_ptr,  # *fp32, [B, 9], read if PBC
+    pbc_ptr,  # *fp32, [B, 3], read if PBC
     ks_ptr,  # *fp32/fp64, [N_DEGS, E]
     x_0_ptr,  # *fp32/fp64, [E]
     grad_y_ptr,  # *fp32/fp64, [B]
@@ -131,6 +162,7 @@ def polynomial_pos_bwd_kernel(
     E,
     N_DEGS: tl.constexpr,
     COORDINATE: tl.constexpr,
+    PBC: tl.constexpr,
     BLOCK: tl.constexpr,
 ):
     r""":math:`\partial E/\partial\mathbf{r}_a = \sum_{n=1}^{N} n k_n
@@ -138,7 +170,18 @@ def polynomial_pos_bwd_kernel(
     :math:`a` of the coordinate."""
     offs, mask = block_offsets(E, BLOCK)
     x_0 = tl.load(x_0_ptr + offs, mask=mask, other=0.0).to(tl.float32)
-    q = coordinate(pos_ptr, index_mapping_ptr, offs, mask, E, COORDINATE)
+    q = coordinate(
+        pos_ptr,
+        index_mapping_ptr,
+        mapping_batch_ptr,
+        cell_ptr,
+        pbc_ptr,
+        offs,
+        mask,
+        E,
+        COORDINATE,
+        PBC,
+    )
     u = q - x_0
     slope = tl.zeros([BLOCK], dtype=tl.float32)
     for d in tl.static_range(N_DEGS):
@@ -148,7 +191,18 @@ def polynomial_pos_bwd_kernel(
     s = load_graph_gradient(grad_y_ptr, mapping_batch_ptr, offs, mask)
     s = s * slope
     add_coordinate_gradient(
-        grad_pos_ptr, pos_ptr, index_mapping_ptr, offs, mask, E, s, COORDINATE
+        grad_pos_ptr,
+        pos_ptr,
+        index_mapping_ptr,
+        mapping_batch_ptr,
+        cell_ptr,
+        pbc_ptr,
+        offs,
+        mask,
+        E,
+        s,
+        COORDINATE,
+        PBC,
     )
 
 
@@ -159,6 +213,8 @@ def polynomial_pos_bwd(
     atom_types: torch.Tensor,
     index_mapping: torch.Tensor,
     mapping_batch: torch.Tensor,
+    cell: torch.Tensor,
+    pbc: torch.Tensor,
     ks: torch.Tensor,
     x_0: torch.Tensor,
     v_0: torch.Tensor,
@@ -177,6 +233,8 @@ def polynomial_pos_bwd(
         pos,
         index_mapping,
         mapping_batch,
+        cell,
+        pbc,
         ks,
         x_0,
         grad_y,
@@ -184,6 +242,7 @@ def polynomial_pos_bwd(
         E,
         N_DEGS=ks.shape[0],
         COORDINATE=coordinate,
+        PBC=cell.numel() > 0,
     )
     return grad_pos
 
@@ -194,7 +253,16 @@ register_pos_backward(
 
 
 def flash_quartic_bonds(
-    pos, atom_types, index_mapping, mapping_batch, ks, x_0, v_0, num_graphs
+    pos,
+    atom_types,
+    index_mapping,
+    mapping_batch,
+    cell,
+    pbc,
+    ks,
+    x_0,
+    v_0,
+    num_graphs,
 ) -> torch.Tensor:
     r"""Quartic bond energy per graph: :func:`flash_polynomial` on the
     distance :math:`r_{ij}` of ``index_mapping`` ``[2, E]``."""
@@ -203,6 +271,8 @@ def flash_quartic_bonds(
         atom_types,
         index_mapping,
         mapping_batch,
+        cell,
+        pbc,
         ks,
         x_0,
         v_0,
@@ -212,7 +282,15 @@ def flash_quartic_bonds(
 
 
 def flash_quartic_angles(
-    pos, atom_types, index_mapping, mapping_batch, ks, v_0, num_graphs
+    pos,
+    atom_types,
+    index_mapping,
+    mapping_batch,
+    cell,
+    pbc,
+    ks,
+    v_0,
+    num_graphs,
 ) -> torch.Tensor:
     r"""Quartic angle energy per graph: :func:`flash_polynomial` on
     :math:`\cos\theta_{ijk}` of ``index_mapping`` ``[3, E]``, with
@@ -222,6 +300,8 @@ def flash_quartic_angles(
         atom_types,
         index_mapping,
         mapping_batch,
+        cell,
+        pbc,
         ks,
         torch.zeros_like(v_0),
         v_0,
@@ -231,7 +311,15 @@ def flash_quartic_angles(
 
 
 def flash_quartic_angles_raw(
-    pos, atom_types, index_mapping, mapping_batch, ks, v_0, num_graphs
+    pos,
+    atom_types,
+    index_mapping,
+    mapping_batch,
+    cell,
+    pbc,
+    ks,
+    v_0,
+    num_graphs,
 ) -> torch.Tensor:
     r"""Quartic raw-angle energy per graph: :func:`flash_polynomial` on
     :math:`\theta_{ijk}` of ``index_mapping`` ``[3, E]``, with
@@ -241,6 +329,8 @@ def flash_quartic_angles_raw(
         atom_types,
         index_mapping,
         mapping_batch,
+        cell,
+        pbc,
         ks,
         torch.zeros_like(v_0),
         v_0,

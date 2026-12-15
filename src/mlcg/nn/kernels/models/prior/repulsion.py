@@ -6,9 +6,8 @@ from torch.library import triton_op, wrap_triton
 
 from ...pbc import minimum_image, minimum_image_vectors
 from ...utils import ensure_contiguous
-from .....geometry import compute_distances
 from .....utils import sum_per_graph
-from .coordinate import add_coordinate_gradient, coordinate
+from .coordinate import add_coordinate_gradient, coordinate, torch_coordinate
 from .utils import (
     BLOCK_CONFIGS,
     block_offsets,
@@ -33,12 +32,16 @@ def power_law(sigma, q):
 def repulsion_fwd_kernel(
     pos_ptr,  # *fp32/fp64, [N, 3]
     index_mapping_ptr,  # *i32/i64, [2, E]
+    mapping_batch_ptr,  # *i32/i64, [E], read if PBC
+    cell_ptr,  # *fp32, [B, 9], read if PBC
+    pbc_ptr,  # *fp32, [B, 3], read if PBC
     sigma_ptr,  # *fp32/fp64, [E]
     energy_ptr,  # *fp32, [E] (written)
     E,
     eps: tl.constexpr,
     cutoff,
     CUTOFF: tl.constexpr,
+    PBC: tl.constexpr,
     BLOCK: tl.constexpr,
 ):
     r""":math:`E_{ij} = f(q_{ij}) = (\sigma / q_{ij})^6` on the safe distance
@@ -47,7 +50,17 @@ def repulsion_fwd_kernel(
     offs, mask = block_offsets(E, BLOCK)
     sigma = tl.load(sigma_ptr + offs, mask=mask, other=0.0).to(tl.float32)
     q = coordinate(
-        pos_ptr, index_mapping_ptr, offs, mask, E, "safe_distance", eps
+        pos_ptr,
+        index_mapping_ptr,
+        mapping_batch_ptr,
+        cell_ptr,
+        pbc_ptr,
+        offs,
+        mask,
+        E,
+        "safe_distance",
+        PBC,
+        eps,
     )
     energy = power_law(sigma, q)
     if CUTOFF:
@@ -65,6 +78,8 @@ def flash_repulsion(
     atom_types: torch.Tensor,
     index_mapping: torch.Tensor,
     mapping_batch: torch.Tensor,
+    cell: torch.Tensor,
+    pbc: torch.Tensor,
     sigma: torch.Tensor,
     num_graphs: int,
     eps: float = 1e-12,
@@ -76,7 +91,10 @@ def flash_repulsion(
     :math:`q = \sqrt{r^2 + \epsilon}`, with ``sigma`` a per-type table
     ``[T, T]`` or per-pair values ``[E]``. With a ``cutoff`` :math:`r_c`,
     :math:`f(q) - f(r_c) - (q - r_c) f'(r_c)` for :math:`q < r_c` and 0
-    beyond."""
+    beyond. ``cell``, ``pbc`` are those of
+    :func:`~mlcg.nn.kernels.pbc.periodic_cells` (empty without a cell): the
+    atoms of an interaction are taken at their periodic images nearest to
+    its first atom."""
     if sigma.ndim != 1:
         (sigma,) = per_interaction(atom_types, index_mapping, sigma)
     E = index_mapping.shape[1]
@@ -84,12 +102,16 @@ def flash_repulsion(
     wrap_triton(repulsion_fwd_kernel)[grid(E)](
         pos,
         index_mapping,
+        mapping_batch,
+        cell,
+        pbc,
         sigma,
         energy,
         E,
         eps=eps,
         cutoff=0.0 if cutoff is None else cutoff,
         CUTOFF=cutoff is not None,
+        PBC=cell.numel() > 0,
     )
     return sum_per_graph(energy, mapping_batch, num_graphs)
 
@@ -100,6 +122,8 @@ def cpu_flash_repulsion(
     atom_types,
     index_mapping,
     mapping_batch,
+    cell,
+    pbc,
     sigma,
     num_graphs,
     eps=1e-12,
@@ -108,7 +132,9 @@ def cpu_flash_repulsion(
     r""":func:`flash_repulsion` in torch, :math:`f(r) = (\sigma / r)^6`."""
     if sigma.ndim != 1:
         (sigma,) = per_interaction(atom_types, index_mapping, sigma)
-    r = compute_distances(pos, index_mapping)
+    r = torch_coordinate(
+        "distance", pos, index_mapping, mapping_batch, cell, pbc
+    )
     energy = (sigma / r) ** 6
     if cutoff is not None:
         f_c = (sigma / cutoff) ** 6
@@ -123,6 +149,8 @@ def repulsion_pos_bwd_kernel(
     pos_ptr,  # *fp32/fp64, [N, 3]
     index_mapping_ptr,  # *i32/i64, [2, E]
     mapping_batch_ptr,  # *i32/i64, [E]
+    cell_ptr,  # *fp32, [B, 9], read if PBC
+    pbc_ptr,  # *fp32, [B, 3], read if PBC
     sigma_ptr,  # *fp32/fp64, [E]
     grad_y_ptr,  # *fp32/fp64, [B]
     grad_pos_ptr,  # *fp32/fp64, [N, 3]
@@ -130,6 +158,7 @@ def repulsion_pos_bwd_kernel(
     eps: tl.constexpr,
     cutoff,
     CUTOFF: tl.constexpr,
+    PBC: tl.constexpr,
     BLOCK: tl.constexpr,
 ):
     r""":math:`\partial E_{ij}/\partial\mathbf{r}_a = f'(q_{ij})\,\partial
@@ -139,7 +168,17 @@ def repulsion_pos_bwd_kernel(
     offs, mask = block_offsets(E, BLOCK)
     sigma = tl.load(sigma_ptr + offs, mask=mask, other=0.0).to(tl.float32)
     q = coordinate(
-        pos_ptr, index_mapping_ptr, offs, mask, E, "safe_distance", eps
+        pos_ptr,
+        index_mapping_ptr,
+        mapping_batch_ptr,
+        cell_ptr,
+        pbc_ptr,
+        offs,
+        mask,
+        E,
+        "safe_distance",
+        PBC,
+        eps,
     )
     f = power_law(sigma, q)
     slope = -6 * f / q
@@ -152,11 +191,15 @@ def repulsion_pos_bwd_kernel(
         grad_pos_ptr,
         pos_ptr,
         index_mapping_ptr,
+        mapping_batch_ptr,
+        cell_ptr,
+        pbc_ptr,
         offs,
         mask,
         E,
         s,
         "safe_distance",
+        PBC,
         eps,
     )
 
@@ -168,6 +211,8 @@ def repulsion_pos_bwd(
     atom_types: torch.Tensor,
     index_mapping: torch.Tensor,
     mapping_batch: torch.Tensor,
+    cell: torch.Tensor,
+    pbc: torch.Tensor,
     sigma: torch.Tensor,
     grad_y: torch.Tensor,
     num_graphs: int,
@@ -185,6 +230,8 @@ def repulsion_pos_bwd(
         pos,
         index_mapping,
         mapping_batch,
+        cell,
+        pbc,
         sigma,
         grad_y,
         grad_pos,
@@ -192,6 +239,7 @@ def repulsion_pos_bwd(
         eps=eps,
         cutoff=0.0 if cutoff is None else cutoff,
         CUTOFF=cutoff is not None,
+        PBC=cell.numel() > 0,
     )
     return grad_pos
 
@@ -210,12 +258,16 @@ def exponential(alpha, r_0, q):
 def exp_repulsion_fwd_kernel(
     pos_ptr,  # *fp32/fp64, [N, 3]
     index_mapping_ptr,  # *i32/i64, [2, E]
+    mapping_batch_ptr,  # *i32/i64, [E], read if PBC
+    cell_ptr,  # *fp32, [B, 9], read if PBC
+    pbc_ptr,  # *fp32, [B, 3], read if PBC
     alpha_ptr,  # *fp32/fp64, [E]
     r_0_ptr,  # *fp32/fp64, [E]
     energy_ptr,  # *fp32, [E] (written)
     E,
     cutoff,
     CUTOFF: tl.constexpr,
+    PBC: tl.constexpr,
     BLOCK: tl.constexpr,
 ):
     r""":math:`E_{ij} = f(r_{ij}) = (6/\alpha) \exp(\alpha (1 - r_{ij}/r_0))`,
@@ -223,7 +275,18 @@ def exp_repulsion_fwd_kernel(
     offs, mask = block_offsets(E, BLOCK)
     alpha = tl.load(alpha_ptr + offs, mask=mask, other=0.0).to(tl.float32)
     r_0 = tl.load(r_0_ptr + offs, mask=mask, other=0.0).to(tl.float32)
-    q = coordinate(pos_ptr, index_mapping_ptr, offs, mask, E, "distance")
+    q = coordinate(
+        pos_ptr,
+        index_mapping_ptr,
+        mapping_batch_ptr,
+        cell_ptr,
+        pbc_ptr,
+        offs,
+        mask,
+        E,
+        "distance",
+        PBC,
+    )
     energy = exponential(alpha, r_0, q)
     if CUTOFF:
         f_c = exponential(alpha, r_0, cutoff)
@@ -240,6 +303,8 @@ def flash_exp_repulsion(
     atom_types: torch.Tensor,
     index_mapping: torch.Tensor,
     mapping_batch: torch.Tensor,
+    cell: torch.Tensor,
+    pbc: torch.Tensor,
     alpha: torch.Tensor,
     r_0: torch.Tensor,
     num_graphs: int,
@@ -251,7 +316,10 @@ def flash_exp_repulsion(
     ``alpha``, ``r_0`` per-type tables ``[T, T]`` or per-pair values
     ``[E]``. With a ``cutoff`` :math:`r_c`,
     :math:`f(r) - f(r_c) - (r - r_c) f'(r_c)` for :math:`r < r_c` and 0
-    beyond."""
+    beyond. ``cell``, ``pbc`` are those of
+    :func:`~mlcg.nn.kernels.pbc.periodic_cells` (empty without a cell): the
+    atoms of an interaction are taken at their periodic images nearest to
+    its first atom."""
     if alpha.ndim != 1:
         alpha, r_0 = per_interaction(atom_types, index_mapping, alpha, r_0)
     E = index_mapping.shape[1]
@@ -259,12 +327,16 @@ def flash_exp_repulsion(
     wrap_triton(exp_repulsion_fwd_kernel)[grid(E)](
         pos,
         index_mapping,
+        mapping_batch,
+        cell,
+        pbc,
         alpha,
         r_0,
         energy,
         E,
         cutoff=0.0 if cutoff is None else cutoff,
         CUTOFF=cutoff is not None,
+        PBC=cell.numel() > 0,
     )
     return sum_per_graph(energy, mapping_batch, num_graphs)
 
@@ -275,6 +347,8 @@ def cpu_flash_exp_repulsion(
     atom_types,
     index_mapping,
     mapping_batch,
+    cell,
+    pbc,
     alpha,
     r_0,
     num_graphs,
@@ -284,7 +358,9 @@ def cpu_flash_exp_repulsion(
     :math:`f(r) = (6/\alpha) \exp(\alpha (1 - r/r_0))`."""
     if alpha.ndim != 1:
         alpha, r_0 = per_interaction(atom_types, index_mapping, alpha, r_0)
-    r = compute_distances(pos, index_mapping)
+    r = torch_coordinate(
+        "distance", pos, index_mapping, mapping_batch, cell, pbc
+    )
     energy = 6 / alpha * torch.exp(alpha * (1 - r / r_0))
     if cutoff is not None:
         f_c = 6 / alpha * torch.exp(alpha * (1 - cutoff / r_0))
@@ -299,6 +375,8 @@ def exp_repulsion_pos_bwd_kernel(
     pos_ptr,  # *fp32/fp64, [N, 3]
     index_mapping_ptr,  # *i32/i64, [2, E]
     mapping_batch_ptr,  # *i32/i64, [E]
+    cell_ptr,  # *fp32, [B, 9], read if PBC
+    pbc_ptr,  # *fp32, [B, 3], read if PBC
     alpha_ptr,  # *fp32/fp64, [E]
     r_0_ptr,  # *fp32/fp64, [E]
     grad_y_ptr,  # *fp32/fp64, [B]
@@ -306,6 +384,7 @@ def exp_repulsion_pos_bwd_kernel(
     E,
     cutoff,
     CUTOFF: tl.constexpr,
+    PBC: tl.constexpr,
     BLOCK: tl.constexpr,
 ):
     r""":math:`\partial E_{ij}/\partial\mathbf{r}_a = f'(r_{ij})\,\partial
@@ -315,7 +394,18 @@ def exp_repulsion_pos_bwd_kernel(
     offs, mask = block_offsets(E, BLOCK)
     alpha = tl.load(alpha_ptr + offs, mask=mask, other=0.0).to(tl.float32)
     r_0 = tl.load(r_0_ptr + offs, mask=mask, other=0.0).to(tl.float32)
-    q = coordinate(pos_ptr, index_mapping_ptr, offs, mask, E, "distance")
+    q = coordinate(
+        pos_ptr,
+        index_mapping_ptr,
+        mapping_batch_ptr,
+        cell_ptr,
+        pbc_ptr,
+        offs,
+        mask,
+        E,
+        "distance",
+        PBC,
+    )
     f = exponential(alpha, r_0, q)
     slope = -alpha / r_0 * f
     if CUTOFF:
@@ -324,7 +414,18 @@ def exp_repulsion_pos_bwd_kernel(
     s = load_graph_gradient(grad_y_ptr, mapping_batch_ptr, offs, mask)
     s = s * slope
     add_coordinate_gradient(
-        grad_pos_ptr, pos_ptr, index_mapping_ptr, offs, mask, E, s, "distance"
+        grad_pos_ptr,
+        pos_ptr,
+        index_mapping_ptr,
+        mapping_batch_ptr,
+        cell_ptr,
+        pbc_ptr,
+        offs,
+        mask,
+        E,
+        s,
+        "distance",
+        PBC,
     )
 
 
@@ -335,6 +436,8 @@ def exp_repulsion_pos_bwd(
     atom_types: torch.Tensor,
     index_mapping: torch.Tensor,
     mapping_batch: torch.Tensor,
+    cell: torch.Tensor,
+    pbc: torch.Tensor,
     alpha: torch.Tensor,
     r_0: torch.Tensor,
     grad_y: torch.Tensor,
@@ -352,6 +455,8 @@ def exp_repulsion_pos_bwd(
         pos,
         index_mapping,
         mapping_batch,
+        cell,
+        pbc,
         alpha,
         r_0,
         grad_y,
@@ -359,6 +464,7 @@ def exp_repulsion_pos_bwd(
         E,
         cutoff=0.0 if cutoff is None else cutoff,
         CUTOFF=cutoff is not None,
+        PBC=cell.numel() > 0,
     )
     return grad_pos
 
@@ -705,9 +811,13 @@ def cpu_flash_fast_cutoff(
     pairs = fast_cutoff_pairs(
         pos, atom_types, row_ptr, col, exclusion_table, batch, cell, pbc
     )
+    # the pairs are already minimum images: no cell for the pair lists
+    none = pos.new_empty(0)
     if exp:
-        return cpu_flash_exp_repulsion(*pairs, a, b, num_graphs, cutoff=cutoff)
-    return cpu_flash_repulsion(*pairs, a, num_graphs, cutoff=cutoff)
+        return cpu_flash_exp_repulsion(
+            *pairs, none, none, a, b, num_graphs, cutoff=cutoff
+        )
+    return cpu_flash_repulsion(*pairs, none, none, a, num_graphs, cutoff=cutoff)
 
 
 register_pos_backward(

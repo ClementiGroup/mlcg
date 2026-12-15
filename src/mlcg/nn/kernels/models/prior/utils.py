@@ -8,6 +8,7 @@ import math
 
 import torch
 from ..._triton import tl, triton
+from ...pbc import minimum_image
 
 PI = tl.constexpr(math.pi)
 
@@ -42,6 +43,30 @@ def load_atom(pos_ptr, index_mapping_ptr, row, offs, mask, E):
     y = tl.load(pos_ptr + 3 * a + 1, mask=mask, other=0.0).to(tl.float32)
     z = tl.load(pos_ptr + 3 * a + 2, mask=mask, other=0.0).to(tl.float32)
     return a, x, y, z
+
+
+@triton.jit
+def interaction_graph(mapping_batch_ptr, offs, mask, PBC: tl.constexpr):
+    """The graph of each interaction, read only if ``PBC``."""
+    graph = 0
+    if PBC:
+        graph = tl.load(mapping_batch_ptr + offs, mask=mask, other=0)
+    return graph
+
+
+@triton.jit
+def nearest_image(
+    x, y, z, xi, yi, zi, graph, cell_ptr, pbc_ptr, PBC: tl.constexpr
+):
+    r"""If ``PBC``, the periodic image of :math:`\mathbf{r}` nearest to
+    :math:`\mathbf{r}_i` (:func:`~mlcg.nn.kernels.pbc.minimum_image` in the
+    cell of ``graph``), as the cell shifts of the standard priors."""
+    if PBC:
+        dx, dy, dz = minimum_image(
+            x - xi, y - yi, z - zi, cell_ptr, pbc_ptr, graph
+        )
+        x, y, z = xi + dx, yi + dy, zi + dz
+    return x, y, z
 
 
 @triton.jit

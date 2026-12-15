@@ -102,10 +102,13 @@ the inference state, freezes the copy in eval mode, compiles it (with
        cutoff, scaled). With ``specialize_priors`` (simulations) the
        parameters of the specialised priors are also gathered per
        interaction once, for the molecule simulated.
-     - Periodic data runs the standard prior code, except for
-       ``FastCutoffRepulsion`` and ``FastCutoffExpRepulsion``, whose
-       kernel runs on the neighbour list of a flash network, periodic or
-       not (see ``NeighborSharingSumOut`` below).
+     - Periodic cells must be in reduced form, as for the network
+       (the beads of an interaction are taken at their images nearest
+       to its first bead; in a tilted cell this is the standard code's
+       image only for interactions shorter than a quarter of the cell).
+       ``FastCutoffRepulsion`` and ``FastCutoffExpRepulsion`` use their
+       kernel on the neighbour list of a flash network (see
+       ``NeighborSharingSumOut`` below).
 
 Measured on an RTX 3090 with the production 5-bead and Cα SchNet models:
 inside OpenMM, the step with ``flash=True`` is 4.3–6.5× faster than with
