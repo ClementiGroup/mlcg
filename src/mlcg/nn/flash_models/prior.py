@@ -176,24 +176,33 @@ class CutoffExpRepulsionFlash(ExpRepulsionFlash):
         }
 
 
+class PolynomialFlash(PriorFlash):
+    """Flash path of the :class:`~mlcg.nn.prior.polynomial.Polynomial`
+    priors: the per-type tables of the prior, or the per-interaction
+    buffers of a specialised one."""
+
+    def arguments(self, prior, data: AtomicData) -> dict:
+        if hasattr(prior, "v_0"):
+            return {"ks": prior.ks, "v_0": prior.v_0}
+        return {"ks": prior.ks.t(), "v_0": prior.v_0s}
+
+
 @flash_path_for(QuarticBonds)
-class QuarticBondsFlash(PriorFlash):
+class QuarticBondsFlash(PolynomialFlash):
     """Flash path of :class:`~mlcg.nn.prior.polynomial.QuarticBonds`."""
 
     op = staticmethod(flash_quartic_bonds)
 
     def arguments(self, prior, data: AtomicData) -> dict:
-        return {"ks": prior.ks, "x_0": prior.x_0, "v_0": prior.v_0}
+        x_0 = prior.x_0 if hasattr(prior, "x_0") else prior.x_0s
+        return {**super().arguments(prior, data), "x_0": x_0}
 
 
 @flash_path_for(QuarticAngles)
-class QuarticAnglesFlash(PriorFlash):
+class QuarticAnglesFlash(PolynomialFlash):
     """Flash path of :class:`~mlcg.nn.prior.polynomial.QuarticAngles`."""
 
     op = staticmethod(flash_quartic_angles)
-
-    def arguments(self, prior, data: AtomicData) -> dict:
-        return {"ks": prior.ks, "v_0": prior.v_0}
 
 
 @flash_path_for(QuarticRawAngles)

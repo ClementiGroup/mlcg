@@ -120,6 +120,8 @@ def handmade(prior_class):
         data = built["collated_prior_data"]
         pos = data.pos.view(built["num_examples"], -1, 3)
         data.pos = (pos.mean(0) + 0.25 * (pos - pos.mean(0))).view(-1, 3)
+        for frame, frame_pos in zip(built["data_list"], data.pos.view_as(pos)):
+            frame.pos = frame_pos.clone()
     data = built["collated_prior_data"]
     generator = torch.Generator().manual_seed(0)
     types = data.atom_types[data.neighbor_list[neighbor_list]["index_mapping"]]

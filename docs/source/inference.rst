@@ -138,6 +138,9 @@ Accuracy and saving
 - Forces and energies match the standard model within float32 rounding;
   with tables, within the table tolerance (``tolerance`` argument of
   :func:`~mlcg.nn.optimize_for_inference`).
+- The flash path runs in single precision (float32) only. Double
+  precision (float64) models are not supported for now: run them on the
+  standard path.
 - Under TF32 matrix products (``torch.set_float32_matmul_precision("high")``),
   two runs of the same model can differ by ~1e-4 relative, flash or not.
 - The flash state is never saved. ``torch.save`` of an optimized model
