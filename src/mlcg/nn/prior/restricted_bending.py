@@ -50,6 +50,9 @@ class RestrictedQuartic(_Prior):
 
     """
 
+    name = "angles"
+    _order = 3
+
     def __init__(
         self,
         statistics: Dict,

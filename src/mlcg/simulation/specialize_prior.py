@@ -34,16 +34,34 @@ from ..nn.prior import (
     HarmonicBonds,
     HarmonicAngles,
     HarmonicImpropers,
+    PeriodicAngles,
+    QuarticAngles,
+    QuarticBonds,
+    QuarticRawAngles,
+    RestrictedQuartic,
+    ShiftedHarmonicAnglesRaw,
+)
+from ..nn.prior.harmonic import (
+    HarmonicAnglesRaw,
+    ShiftedPeriodicHarmonicImpropers,
 )
 
 #: register the types of prior that can be reduced
 to_reduce = {
     "Dihedral": Dihedral,
+    "PeriodicAngles": PeriodicAngles,
     "GeneralAngles": GeneralAngles,
     "GeneralBonds": GeneralBonds,
     "HarmonicBonds": HarmonicBonds,
     "HarmonicAngles": HarmonicAngles,
+    "HarmonicAnglesRaw": HarmonicAnglesRaw,
+    "ShiftedHarmonicAnglesRaw": ShiftedHarmonicAnglesRaw,
     "HarmonicImpropers": HarmonicImpropers,
+    "ShiftedPeriodicHarmonicImpropers": ShiftedPeriodicHarmonicImpropers,
+    "QuarticBonds": QuarticBonds,
+    "QuarticAngles": QuarticAngles,
+    "QuarticRawAngles": QuarticRawAngles,
+    "RestrictedQuartic": RestrictedQuartic,
 }
 
 
@@ -163,7 +181,9 @@ def condense_prior_for_simulation(
             # remove prior that is being condensed
             mod = condensed_priors.models.pop(k)
             n_removed += 1
-        if isinstance(prior.model, Dihedral) and TargetPrior == Dihedral:
+        if isinstance(prior.model, TargetPrior) and hasattr(
+            prior.model, "n_degs"
+        ):
             n_degs.append(prior.model.n_degs)
         else:
             n_degs.append(1)
@@ -172,6 +192,12 @@ def condense_prior_for_simulation(
     # there are no prior to condense for TargetPrior
     if n_removed == 0:
         return condensed_priors, condensed_data_list
+    if StaticCLS.name in condensed_priors.models:
+        raise RuntimeError(
+            f"{name} would replace the prior '{StaticCLS.name}' of another "
+            "class: priors of different classes sharing a class name cannot "
+            "be specialized together"
+        )
 
     for ii, data in enumerate(condensed_data_list):
         index_mapping = []
@@ -180,11 +206,12 @@ def condense_prior_for_simulation(
                 prior.model = desparsify_prior_module(prior.model)
                 pp = prior.model.data2parameters(data)
                 for kv, v in pp.items():
-                    if v.ndim == 1:
-                        v = torch.unsqueeze(v, dim=-1)
-                    ee = torch.zeros((v.shape[0], n_degs))
-                    ee[:, : v.shape[1]] = v
-                    params[kv].append(ee)
+                    if v.ndim == 2:
+                        # need to complete to the max size of expansion
+                        ee = v.new_zeros((v.shape[0], n_degs))
+                        ee[:, : v.shape[1]] = v
+                        v = ee
+                    params[kv].append(v)
 
                 index_mapping.append(data.neighbor_list[k]["index_mapping"])
                 # remove NL entry that is being condensed
@@ -199,14 +226,9 @@ def condense_prior_for_simulation(
         condensed_data_list[ii].neighbor_list[StaticCLS.name] = nl
 
     for k in params.keys():
-        if TargetPrior == Dihedral:
-            # need to complete to the max size of epansion
-            params[k] = torch.vstack(params[k])
-        else:
-            params[k] = torch.cat(params[k]).flatten()
+        params[k] = torch.cat(params[k])
     static_prior = StaticCLS(**params)
-    if TargetPrior == Dihedral:
-        static_prior.n_degs = n_degs
+    static_prior.n_degs = n_degs
     condensed_priors.models[StaticCLS.name] = GradientsOut(static_prior)
 
     return condensed_priors, condensed_data_list
