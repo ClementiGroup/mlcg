@@ -296,7 +296,7 @@ class QuarticBonds(Polynomial):
         params = self.data2parameters(data)
         features = self.data2features(data).flatten() - params["x_0s"]
         y = Polynomial.compute(features, params["ks"].t(), params["v_0s"].t())
-        y = scatter(y, mapping_batch, dim=0, reduce="sum")
+        y = scatter(y, mapping_batch, dim=0, reduce="sum", dim_size=get_num_graphs(data))
         data.out[self.name] = {"energy": y}
         return data
 
