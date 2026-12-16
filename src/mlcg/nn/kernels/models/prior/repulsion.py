@@ -4,7 +4,8 @@ import torch
 from ..._triton import tl, triton
 from torch.library import triton_op, wrap_triton
 
-from ...pbc import minimum_image, minimum_image_vectors
+from ...csr import neighbor_block, row_bounds
+from ...pbc import minimum_image_vectors
 from ...utils import ensure_contiguous
 from .....utils import sum_per_graph
 from .coordinate import add_coordinate_gradient, coordinate, torch_coordinate
@@ -13,6 +14,7 @@ from .utils import (
     block_offsets,
     grid,
     load_graph_gradient,
+    per_graph,
     per_interaction,
     register_pos_backward,
     shifted_force,
@@ -483,58 +485,35 @@ ROW_CONFIGS = [
 
 
 @triton.jit
-def fast_cutoff_pair(
-    pos_ptr,
-    atom_types_ptr,
-    exclusion_table_ptr,
-    batch_ptr,
-    cell_ptr,
-    pbc_ptr,
-    a_ptr,
-    b_ptr,
-    i,
-    j,
-    mask,
-    T,
-    W,
-    cutoff,
-    EXP: tl.constexpr,
-    PBC: tl.constexpr,
-):
-    r"""The pairs of bead :math:`i` with its neighbours :math:`j`: which of
-    them are not in the exclusion table (row :math:`\min(i, j)` holds the
-    excluded :math:`\max(i, j)`), their shifted-force energy and
-    :math:`\partial E_{ij} / \partial\mathbf{r}_i`, on the minimum image if
-    ``PBC``. The parameters are read at the types of :math:`(\min, \max)`,
-    as the pair is listed once."""
-    lo = tl.minimum(i, j)
-    hi = tl.maximum(i, j)
+def not_excluded(exclusion_table_ptr, i, j, mask, W):
+    r"""Which pairs ``mask`` of bead :math:`i` with :math:`j` are not in the
+    exclusion table: row :math:`\min(i, j)` holds the excluded
+    :math:`\max(i, j)`."""
+    lo, hi = tl.minimum(i, j), tl.maximum(i, j)
     keep = mask
     for w in range(W):
         excluded = tl.load(
             exclusion_table_ptr + lo * W + w, mask=mask, other=-1
         )
         keep = keep & (excluded.to(tl.int64) != hi)
-    dx = tl.load(pos_ptr + 3 * i) - tl.load(
-        pos_ptr + 3 * j, mask=mask, other=0.0
+    return keep
+
+
+@triton.jit
+def fast_cutoff_pair(
+    atom_types_ptr, a_ptr, b_ptr, i, j, q, keep, T, cutoff, EXP: tl.constexpr
+):
+    r"""Shifted-force energy :math:`E_{ij}` of the pairs ``keep`` at distance
+    :math:`q` and :math:`(dE_{ij}/dq)/q`, both 0 elsewhere. The parameters
+    are read at the types of :math:`(\min, \max)`, as the pair is listed
+    once."""
+    lo, hi = tl.minimum(i, j), tl.maximum(i, j)
+    types = tl.load(atom_types_ptr + lo, mask=keep, other=0) * T + tl.load(
+        atom_types_ptr + hi, mask=keep, other=0
     )
-    dy = tl.load(pos_ptr + 3 * i + 1) - tl.load(
-        pos_ptr + 3 * j + 1, mask=mask, other=0.0
-    )
-    dz = tl.load(pos_ptr + 3 * i + 2) - tl.load(
-        pos_ptr + 3 * j + 2, mask=mask, other=0.0
-    )
-    dx, dy, dz = dx.to(tl.float32), dy.to(tl.float32), dz.to(tl.float32)
-    if PBC:
-        graph = tl.load(batch_ptr + i)
-        dx, dy, dz = minimum_image(dx, dy, dz, cell_ptr, pbc_ptr, graph)
-    q = tl.sqrt(dx * dx + dy * dy + dz * dz)
-    types = tl.load(atom_types_ptr + lo, mask=mask, other=0) * T + tl.load(
-        atom_types_ptr + hi, mask=mask, other=0
-    )
-    a = tl.load(a_ptr + types, mask=mask, other=1.0).to(tl.float32)
+    a = tl.load(a_ptr + types, mask=keep, other=1.0).to(tl.float32)
     if EXP:
-        b = tl.load(b_ptr + types, mask=mask, other=1.0).to(tl.float32)
+        b = tl.load(b_ptr + types, mask=keep, other=1.0).to(tl.float32)
         f = exponential(a, b, q)
         f_c = exponential(a, b, cutoff)
         energy, slope = shifted_force(
@@ -546,8 +525,7 @@ def fast_cutoff_pair(
         energy, slope = shifted_force(
             f, -6 * f / q, f_c, -6 * f_c / cutoff, q, cutoff
         )
-    slope = slope / q
-    return keep, energy, slope * dx, slope * dy, slope * dz
+    return tl.where(keep, energy, 0.0), tl.where(keep, slope / q, 0.0)
 
 
 @triton.autotune(configs=ROW_CONFIGS, key=[])
@@ -575,32 +553,18 @@ def fast_cutoff_fwd_kernel(
     the CSR of a symmetric neighbour list, without the excluded pairs
     (:func:`fast_cutoff_pair`): each pair is counted once."""
     i = tl.program_id(0).to(tl.int64)
-    start = tl.load(row_ptr_ptr + i)
-    end = tl.load(row_ptr_ptr + i + 1)
+    start, end = row_bounds(row_ptr_ptr, i)
     total = tl.zeros([BLOCK], dtype=tl.float32)
     for first in range(start, end, BLOCK):
-        offs = first + tl.arange(0, BLOCK)
-        mask = offs < end
-        j = tl.load(col_ptr + offs, mask=mask, other=0).to(tl.int64)
-        keep, energy, _, _, _ = fast_cutoff_pair(
-            pos_ptr,
-            atom_types_ptr,
-            exclusion_table_ptr,
-            batch_ptr,
-            cell_ptr,
-            pbc_ptr,
-            a_ptr,
-            b_ptr,
-            i,
-            j,
-            mask & (j > i),
-            T,
-            W,
-            cutoff,
-            EXP,
-            PBC,
+        e = first + tl.arange(0, BLOCK)
+        j, _, _, _, q, in_row = neighbor_block(
+            pos_ptr, col_ptr, batch_ptr, cell_ptr, pbc_ptr, i, e, end, PBC
         )
-        total += tl.where(keep, energy, 0.0)
+        keep = not_excluded(exclusion_table_ptr, i, j, in_row & (j > i), W)
+        energy, _ = fast_cutoff_pair(
+            atom_types_ptr, a_ptr, b_ptr, i, j, q, keep, T, cutoff, EXP
+        )
+        total += energy
     tl.store(energy_ptr + i, tl.sum(total))
 
 
@@ -630,36 +594,22 @@ def fast_cutoff_pos_bwd_kernel(
     /\partial\mathbf{r}_i` over the whole row of bead :math:`i` (the list
     is symmetric), gathered per bead: no atomic adds."""
     i = tl.program_id(0).to(tl.int64)
-    start = tl.load(row_ptr_ptr + i)
-    end = tl.load(row_ptr_ptr + i + 1)
+    start, end = row_bounds(row_ptr_ptr, i)
     gx = tl.zeros([BLOCK], dtype=tl.float32)
     gy = tl.zeros([BLOCK], dtype=tl.float32)
     gz = tl.zeros([BLOCK], dtype=tl.float32)
     for first in range(start, end, BLOCK):
-        offs = first + tl.arange(0, BLOCK)
-        mask = offs < end
-        j = tl.load(col_ptr + offs, mask=mask, other=0).to(tl.int64)
-        keep, _, x, y, z = fast_cutoff_pair(
-            pos_ptr,
-            atom_types_ptr,
-            exclusion_table_ptr,
-            batch_ptr,
-            cell_ptr,
-            pbc_ptr,
-            a_ptr,
-            b_ptr,
-            i,
-            j,
-            mask,
-            T,
-            W,
-            cutoff,
-            EXP,
-            PBC,
+        e = first + tl.arange(0, BLOCK)
+        j, dx, dy, dz, q, in_row = neighbor_block(
+            pos_ptr, col_ptr, batch_ptr, cell_ptr, pbc_ptr, i, e, end, PBC
         )
-        gx += tl.where(keep, x, 0.0)
-        gy += tl.where(keep, y, 0.0)
-        gz += tl.where(keep, z, 0.0)
+        keep = not_excluded(exclusion_table_ptr, i, j, in_row, W)
+        _, slope = fast_cutoff_pair(
+            atom_types_ptr, a_ptr, b_ptr, i, j, q, keep, T, cutoff, EXP
+        )
+        gx += slope * dx
+        gy += slope * dy
+        gz += slope * dz
     s = tl.load(grad_y_ptr + tl.load(batch_ptr + i)).to(tl.float32)
     tl.store(grad_pos_ptr + 3 * i, s * tl.sum(gx))
     tl.store(grad_pos_ptr + 3 * i + 1, s * tl.sum(gy))
@@ -715,7 +665,8 @@ def flash_fast_cutoff(
         EXP=exp,
         PBC=cell.numel() > 0,
     )
-    return sum_per_graph(energy, batch, num_graphs)
+    # one value per bead, not per pair: a float64 sum without partial sums
+    return per_graph(energy.double(), batch, num_graphs).float()
 
 
 @triton_op("mlcg_kernels::fast_cutoff_pos_bwd", mutates_args={})

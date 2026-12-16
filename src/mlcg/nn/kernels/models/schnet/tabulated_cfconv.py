@@ -26,43 +26,8 @@ from ...hermite import (
     locate_knot,
     tabulate,
 )
-from ...pbc import minimum_image
+from ...csr import neighbor_block, row_bounds
 from ...utils import ensure_contiguous, tile_autotune
-
-
-@triton.jit
-def _load_pos(pos_ptr, i):
-    return (
-        tl.load(pos_ptr + i * 3),
-        tl.load(pos_ptr + i * 3 + 1),
-        tl.load(pos_ptr + i * 3 + 2),
-    )
-
-
-@triton.jit
-def _graph_index(batch_ptr, i, PBC: tl.constexpr):
-    """Graph of node ``i``, read only for the minimum image."""
-    mol = 0
-    if PBC:
-        mol = tl.load(batch_ptr + i)
-    return mol
-
-
-@triton.jit
-def _neighbor_tile(
-    e, end, col_ptr, pos_ptr, px, py, pz, cutoff, cell_ptr, pbc_ptr, mol, PBC
-):
-    """Neighbors ``j`` of edges ``e``, ``p_i - p_j`` (minimum image if
-    ``PBC``), distance, in-range."""
-    in_row = e < end
-    j = tl.load(col_ptr + e, mask=in_row, other=0).to(tl.int64)
-    dx = px - tl.load(pos_ptr + j * 3, mask=in_row, other=0.0)
-    dy = py - tl.load(pos_ptr + j * 3 + 1, mask=in_row, other=0.0)
-    dz = pz - tl.load(pos_ptr + j * 3 + 2, mask=in_row, other=0.0)
-    if PBC:
-        dx, dy, dz = minimum_image(dx, dy, dz, cell_ptr, pbc_ptr, mol)
-    d = tl.sqrt(dx * dx + dy * dy + dz * dz)
-    return j, dx, dy, dz, d, in_row & (d < cutoff)
 
 
 @tile_autotune(
@@ -91,30 +56,18 @@ def tabulated_cfconv_kernel(
     BLOCK_F: tl.constexpr,
 ):
     i = tl.program_id(0).to(tl.int64)
-    mol = _graph_index(batch_ptr, i, PBC)
     f = tl.program_id(1) * BLOCK_F + tl.arange(0, BLOCK_F)
     f_ok = f < F
-    start = tl.load(row_ptr + i)
-    end = tl.load(row_ptr + i + 1)
-    px, py, pz = _load_pos(pos_ptr, i)
+    start, end = row_bounds(row_ptr, i)
     cutoff = tl.cast(cutoff, tl.float32)
 
     acc = tl.zeros([BLOCK_E, BLOCK_F], dtype=tl.float32)
     for e0 in range(start, end, BLOCK_E):
-        j, _, _, _, d, valid = _neighbor_tile(
-            e0 + tl.arange(0, BLOCK_E),
-            end,
-            col_ptr,
-            pos_ptr,
-            px,
-            py,
-            pz,
-            cutoff,
-            cell_ptr,
-            pbc_ptr,
-            mol,
-            PBC,
+        e = e0 + tl.arange(0, BLOCK_E)
+        j, _, _, _, d, in_row = neighbor_block(
+            pos_ptr, col_ptr, batch_ptr, cell_ptr, pbc_ptr, i, e, end, PBC
         )
+        valid = in_row & (d < cutoff)
         k, t = locate_knot(d, cutoff, num_knots)
         mask = valid[:, None] & f_ok[None, :]
         v0, m0, dv, m1 = load_hermite_segment(table_ptr, k, f, mask, F)
@@ -150,12 +103,9 @@ def tabulated_cfconv_backward_kernel(
     ``grad_pos[i] = sum_j (p_i - p_j) / d_ij
     * sum_f phi'_f(d_ij) (g[i, f] x[j, f] + g[j, f] x[i, f])``."""
     i = tl.program_id(0).to(tl.int64)
-    mol = _graph_index(batch_ptr, i, PBC)
     f = tl.arange(0, BLOCK_F)
     f_ok = f < F
-    start = tl.load(row_ptr + i)
-    end = tl.load(row_ptr + i + 1)
-    px, py, pz = _load_pos(pos_ptr, i)
+    start, end = row_bounds(row_ptr, i)
     cutoff = tl.cast(cutoff, tl.float32)
     g_i = tl.load(grad_out_ptr + i * F + f, mask=f_ok, other=0.0)[None, :]
     x_i = tl.load(x_ptr + i * F + f, mask=f_ok, other=0.0)[None, :]
@@ -165,20 +115,11 @@ def tabulated_cfconv_backward_kernel(
     acc_py = tl.zeros([BLOCK_E], dtype=tl.float32)
     acc_pz = tl.zeros([BLOCK_E], dtype=tl.float32)
     for e0 in range(start, end, BLOCK_E):
-        j, dx, dy, dz, d, valid = _neighbor_tile(
-            e0 + tl.arange(0, BLOCK_E),
-            end,
-            col_ptr,
-            pos_ptr,
-            px,
-            py,
-            pz,
-            cutoff,
-            cell_ptr,
-            pbc_ptr,
-            mol,
-            PBC,
+        e = e0 + tl.arange(0, BLOCK_E)
+        j, dx, dy, dz, d, in_row = neighbor_block(
+            pos_ptr, col_ptr, batch_ptr, cell_ptr, pbc_ptr, i, e, end, PBC
         )
+        valid = in_row & (d < cutoff)
         k, t = locate_knot(d, cutoff, num_knots)
         mask = valid[:, None] & f_ok[None, :]
         v0, m0, dv, m1 = load_hermite_segment(table_ptr, k, f, mask, F)
