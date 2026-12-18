@@ -1,0 +1,35 @@
+# Written by Claude Fable 5.2 (claude-fable-5-2), an AI model by Anthropic.
+
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mlcg-to-torchsim"
+version = "0.1.0"
+description = "Run MLCG models with the torch-sim molecular dynamics engine"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+dependencies = [
+    "mlcg",
+    "torch-sim-atomistic>=0.7.0",
+]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[tool.setuptools]
+packages = ["mlcg_to_torchsim"]
+
+[tool.pytest.ini_options]
+minversion = "6.0"
+addopts = "-ra"
+testpaths = ["tests"]
+# the tests import the package from this directory, installed or not
+pythonpath = ["."]
+filterwarnings = ["ignore::DeprecationWarning"]
+
+[tool.black]
+line-length = 80
+target-version = ["py312"]
