@@ -1,11 +1,8 @@
-# Written by Claude Opus 5.6 (claude-opus-5-6), an AI model by Anthropic.
 """Langevin dynamics of an MLCG model with torch-sim, written to one HDF5
 file per replica.
 
 Without --model and --configurations it runs a small prior-only model of
 ethylamine that ships with mlcg.
-
-Written by Claude Opus 5.6 (claude-opus-5-6), an AI model by Anthropic.
 """
 
 import argparse

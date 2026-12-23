@@ -1,4 +1,3 @@
-# Written by Claude Opus 5.6 (claude-opus-5-6), an AI model by Anthropic.
 """Simulations of an MLCG model with ``torch_sim.integrate``, in MLCG's
 parameters."""
 

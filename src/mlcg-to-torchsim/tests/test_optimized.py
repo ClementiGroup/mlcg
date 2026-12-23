@@ -1,4 +1,3 @@
-# Written by Claude Opus 5.6 (claude-opus-5-6), an AI model by Anthropic.
 """Trajectories with MLCG's inference optimizations and specialized priors:
 torch-sim with an ``MLCGModel`` against ``LangevinSimulation`` with the same
 options (E6 and E8 of the plan)."""

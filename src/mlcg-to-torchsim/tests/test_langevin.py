@@ -1,4 +1,3 @@
-# Written by Claude Opus 5.6 (claude-opus-5-6), an AI model by Anthropic.
 """Trajectories of torch-sim with an ``MLCGModel`` against plain MLCG (E2 to
 E5, E9 and E10 of the plan), and the behaviour of the runners."""
 

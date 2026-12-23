@@ -1,4 +1,3 @@
-# Written by Claude Fable 5.2 (claude-fable-5-2), an AI model by Anthropic.
 """Run MLCG models with the torch-sim molecular dynamics engine."""
 
 from .model import MLCGModel
