@@ -1,4 +1,3 @@
-# Written by Claude Fable 5.2 (claude-fable-5-2), an AI model by Anthropic.
 """Test systems and the plain MLCG reference runs the tests compare to.
 
 Plain functions without pytest, so that they can also be used from a script.

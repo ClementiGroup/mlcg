@@ -1,5 +1,3 @@
-<!-- Written by Claude Fable 5.2 (claude-fable-5-2), an AI model by Anthropic. -->
-
 # mlcg-to-torchsim
 
 Run [MLCG](https://github.com/ClementiGroup/mlcg) models with the

@@ -1,4 +1,3 @@
-# Written by Claude Fable 5.2 (claude-fable-5-2), an AI model by Anthropic.
 """Fixtures shared by the tests: devices, precisions, test systems and the
 plain MLCG reference runs (see ``helpers.py``)."""
 
